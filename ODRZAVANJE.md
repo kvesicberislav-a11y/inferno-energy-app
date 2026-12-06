@@ -82,7 +82,8 @@ npx supabase@2.122.0 db query --linked --project-ref ifqoqzcsdwnkezvfuobv -f sup
 ## Adrese
 
 - **Prava aplikacija:** https://infernoenergy.hr (Cloudflare Workers custom domain; DNS zona je u Cloudflareu, domena je registrirana preko CARNET-a do 2. 11. 2027.).
-- `www.infernoenergy.hr` i stara `inferno-energy-app.kvesic-berislav.workers.dev` preusmjeravaju (301, samo GET/HEAD) na pravu adresu – `worker.mjs`.
+- `www.infernoenergy.hr` preusmjerava (301, samo GET/HEAD) na pravu adresu – `worker.mjs`. U Cloudflareu je uključen „Always Use HTTPS” (http → https).
+- Stara adresa `inferno-energy-app.kvesic-berislav.workers.dev` je isključena 6. 12. 2026. (`"workers_dev": false` u `wrangler.jsonc`).
 - **Testna verzija:** https://test-inferno-energy-app.kvesic-berislav.workers.dev – radi na PRAVIM podacima.
 - Linkovi za klijente (pozivnica, nova lozinka, instalacija) uvijek vode na pravu adresu (`src/lib/adresa.ts`).
 - E-mail domene ostaje kod Kuhade (MX `mail.infernoenergy.hr` → 144.76.64.184, DNS only).

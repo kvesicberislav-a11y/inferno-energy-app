@@ -28,10 +28,10 @@
   "triggers": {
     "crons": ["15 2 * * *"]
   },
-  // workers.dev adresa ostaje uključena (stara adresa preusmjerava na infernoenergy.hr),
-  // a preview_urls daje testnu adresu: test-inferno-energy-app.kvesic-berislav.workers.dev
-  // (npm run test-verzija – učita probnu verziju bez objave klijentima).
-  "workers_dev": true,
+  // Stara workers.dev adresa (inferno-energy-app.kvesic-berislav.workers.dev) je ISKLJUČENA od 6. 12. 2026.:
+  // aplikacija je samo na infernoenergy.hr. preview_urls ostaje uključen jer daje testnu adresu
+  // test-inferno-energy-app.kvesic-berislav.workers.dev (npm run test-verzija – probna verzija bez objave klijentima).
+  "workers_dev": false,
   "preview_urls": true,
   // Prava adresa aplikacije (DNS zona infernoenergy.hr je u Cloudflareu). www preusmjerava na glavnu (worker.mjs).
   "routes": [
