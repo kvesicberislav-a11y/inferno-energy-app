@@ -58,7 +58,7 @@ export function ProgramKlijenta({
 }: {
   klijentId: string;
   ime: string;
-  /** klijent uživo: prikaži karticu samo ako mu je ostao stari program (da ga se može ukloniti) */
+  /** prikaži karticu samo ako je klijentu ostao stari program (da ga se može ukloniti) */
   samoAkoPostoji?: boolean;
 }) {
   const danas = useDanas();
@@ -134,7 +134,7 @@ export function ProgramKlijenta({
 
         {greska && <Poruka tip="greska">{greska}</Poruka>}
         {samoAkoPostoji && (
-          <Poruka>Klijent je uživo, pa ovaj program ne vidi. Treninge mu slažeš u Rasporedu. Program možeš ukloniti.</Poruka>
+          <Poruka>Klijent ovaj program više ne vidi. Treninge mu slažeš u Rasporedu. Program možeš ukloniti.</Poruka>
         )}
 
         {spremno && !samoAkoPostoji && (

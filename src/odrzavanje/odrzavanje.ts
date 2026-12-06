@@ -229,3 +229,50 @@ export async function dnevnoOdrzavanje(
   }
   return izvjestaj;
 }
+
+/**
+ * Podsjetnik u 20:00 (po Zagrebu): online klijentima koji danas imaju složen trening,
+ * a još nisu upisali nijednu seriju, stiže obavijest na mobitel. Popis daje baza (online_podsjetnici).
+ */
+export async function podsjetnikOnline(
+  env: OkruzenjeOdrzavanja,
+): Promise<{ vrijeme: string; klijenata: number; poslano: number; greska?: string }> {
+  const vrijeme = new Date().toISOString();
+  const url = env.NEXT_PUBLIC_SUPABASE_URL || URL_BAZE;
+  const kljuc = env.SUPABASE_SECRET_KEY;
+  if (!kljuc) return { vrijeme, klijenata: 0, poslano: 0, greska: "Poslužitelju nedostaje ključ baze." };
+  try {
+    const r = await fetch(`${url}/rest/v1/rpc/online_podsjetnici`, {
+      method: "POST",
+      headers: {
+        apikey: kljuc,
+        Authorization: `Bearer ${kljuc}`,
+        "User-Agent": "inferno-odrzavanje",
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+    });
+    if (!r.ok) throw new Error(`status ${r.status}`);
+    const popis = (await r.json()) as { klijent_id: string; uredjaji: Uredjaj[] | null }[];
+    if (popis.length === 0) return { vrijeme, klijenata: 0, poslano: 0 };
+    const vapid = await posiljatelj(env.VAPID_PRIVATE_JWK, ADRESA_APLIKACIJE);
+    if (!vapid) return { vrijeme, klijenata: popis.length, poslano: 0, greska: "Nema ključa za obavijesti." };
+    let poslano = 0;
+    for (const k of popis.slice(0, 200)) {
+      const statusi = await Promise.all(
+        (k.uredjaji ?? []).slice(0, 5).map((u) =>
+          posaljiPush(vapid, u, {
+            title: "💪 Današnji trening",
+            body: "Današnji trening još nije upisan. Kad ga odradiš, upiši serije u aplikaciji.",
+            url: "/klijent/trening",
+            tag: "podsjetnik-trening",
+          }).catch(() => 0),
+        ),
+      );
+      poslano += statusi.filter((st) => st >= 200 && st < 300).length;
+    }
+    return { vrijeme, klijenata: popis.length, poslano };
+  } catch (e) {
+    return { vrijeme, klijenata: 0, poslano: 0, greska: `Podsjetnik nije uspio (${e instanceof Error ? e.message : "greška"}).` };
+  }
+}

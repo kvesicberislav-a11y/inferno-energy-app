@@ -18,11 +18,11 @@ import { prevediGresku } from "@/lib/greske";
 import { imeZaDatoteku } from "@/lib/izvoz/podaci";
 import { mozeDijeliti, podijeli, preuzmi } from "@/lib/izvoz/spremi";
 import { kljucTreninga } from "@/lib/kalendar";
-import { jePomaknut, opisTermina, type Termin } from "@/lib/raspored";
+import { BEZ_SATA, jeOnline, jePomaknut, opisTermina, type Termin } from "@/lib/raspored";
 import { supabase } from "@/lib/supabase/client";
 import { MISICNE_SKUPINE, uSkupinu } from "@/lib/treninzi";
 
-type Oznake = Record<string, { skupine: string[]; zavrsen: boolean; nijeDosao: boolean }>;
+type Oznake = Record<string, { skupine: string[]; zavrsen: boolean; nijeDosao: boolean; upisano: number }>;
 
 const RACUNALO = "(min-width: 1024px)";
 
@@ -47,7 +47,7 @@ function useOznake(od: string, doDana: string, verzija: number) {
     let aktivno = true;
     supabase()
       .from("treninzi")
-      .select("klijent_id, datum, skupine, zavrsen, nije_dosao")
+      .select("klijent_id, datum, skupine, zavrsen, nije_dosao, serije:odradjene_serije(count)")
       .eq("iz_kalendara", true)
       .gte("datum", od)
       .lte("datum", doDana)
@@ -59,6 +59,8 @@ function useOznake(od: string, doDana: string, verzija: number) {
             skupine: Array.isArray(r.skupine) ? r.skupine.map(uSkupinu) : [],
             zavrsen: Boolean(r.zavrsen),
             nijeDosao: Boolean(r.nije_dosao),
+            // online: koliko je serija klijent već upisao (◐ dok trening nije završen)
+            upisano: Number((r.serije as { count?: number }[] | null)?.[0]?.count ?? 0),
           };
         }
         setStanje({ kljuc, oznake });
@@ -68,6 +70,28 @@ function useOznake(od: string, doDana: string, verzija: number) {
     };
   }, [od, doDana, kljuc]);
   return stanje?.oznake ?? {};
+}
+
+/** Ima li aktivnih online klijenata (tada se u kalendaru mogu dodavati online treninzi). */
+function useImaOnline() {
+  const [ima, setIma] = useState(false);
+  useEffect(() => {
+    let aktivno = true;
+    supabase()
+      .from("profili")
+      .select("id", { count: "exact", head: true })
+      .eq("uloga", "klijent")
+      .eq("nacin", "online")
+      .eq("aktivan", true)
+      .is("arhivirano", null)
+      .then(({ count }) => {
+        if (aktivno) setIma((count ?? 0) > 0);
+      });
+    return () => {
+      aktivno = false;
+    };
+  }, []);
+  return ima;
 }
 
 function TjedniRaspored() {
@@ -80,6 +104,9 @@ function TjedniRaspored() {
   const [trening, setTrening] = useState<Termin | null>(null);
   const [radnje, setRadnje] = useState<Termin | null>(null);
   const [novi, setNovi] = useState<MjestoTermina[] | null>(null);
+  // novi online trening (dan bez sata) – dodir na prazno mjesto u traci „Online”
+  const [noviOnline, setNoviOnline] = useState<MjestoTermina[] | null>(null);
+  const imaOnline = useImaOnline();
   // „+ Osoba” u postojećem terminu: novi termin s istim danom, vremenom, trajanjem i ponavljanjem
   const [uIstiTermin, setUIstiTermin] = useState<Termin | null>(null);
   // računalo: Ctrl + klik na prazna polja označi više termina, pa se dodaju odjednom
@@ -323,6 +350,7 @@ function TjedniRaspored() {
     setRadnje(null);
     setTrening(null);
     setNovi(null);
+    setNoviOnline(null);
     setUIstiTermin(null);
     setOdabir([]);
     setZaBrisanje([]);
@@ -347,7 +375,8 @@ function TjedniRaspored() {
       const zaKoga = klijentFiltar ? (raspored.imena[klijentFiltar] ?? "Klijent") : undefined;
       const blob = await napraviPdfRasporeda({
         pon,
-        termini: raspored.termini.filter((t) => !klijentFiltar || t.klijentId === klijentFiltar),
+        // PDF je raspored termina u teretani – online treninzi (bez sata) ne idu u njega
+        termini: raspored.termini.filter((t) => !jeOnline(t) && (!klijentFiltar || t.klijentId === klijentFiltar)),
         imena: raspored.imena,
         boje: raspored.boje,
         zaKoga,
@@ -474,7 +503,11 @@ function TjedniRaspored() {
       varijanta="sporedni"
       malen
       onClick={izveziPdf}
-      disabled={pdfRadi || !raspored || !raspored.termini.some((t) => !t.otkazan && (!klijentFiltar || t.klijentId === klijentFiltar))}
+      disabled={
+        pdfRadi ||
+        !raspored ||
+        !raspored.termini.some((t) => !t.otkazan && !jeOnline(t) && (!klijentFiltar || t.klijentId === klijentFiltar))
+      }
     >
       {pdfRadi ? "…" : "⤓ PDF"}
     </Gumb>
@@ -542,6 +575,7 @@ function TjedniRaspored() {
       visinaMreze={puni && visinaPodrucja > 0 ? visinaPodrucja - 56 : undefined}
       onTermin={setTrening}
       onPrazno={(datum, vrijeme) => setNovi([{ datum, vrijeme }])}
+      onPraznoOnline={imaOnline ? (datum) => setNoviOnline([{ datum, vrijeme: BEZ_SATA }]) : undefined}
       odabrana={odabir}
       onOdaberi={racunalo || puni ? odaberiPolje : undefined}
       odabraniTermini={zaBrisanje.map((t) => t.kljuc)}
@@ -653,6 +687,9 @@ function TjedniRaspored() {
       )}
       {novi && (
         <NoviTermin termini={novi} onGotovo={gotovo} onZatvori={() => setNovi(null)} />
+      )}
+      {noviOnline && (
+        <NoviTermin online termini={noviOnline} onGotovo={gotovo} onZatvori={() => setNoviOnline(null)} />
       )}
     </>
   );
@@ -778,6 +815,9 @@ function TjedniRaspored() {
             <Legenda boja="border border-zinc-600 bg-zinc-700/60">otkazan</Legenda>
             <span>✓ odrađen</span>
             <span>✗ nije došao</span>
+            {(imaOnline || raspored.termini.some(jeOnline)) && (
+              <span>Online: trening bez sata, serije upisuje klijent (◐ upisuje, ✓ završio). Dodirni + u traci za novi.</span>
+            )}
             {racunalo && (
               <span>
                 Povuci termin mišem: na prazno mjesto = premjesti, na drugi termin = zamijene mjesta (drži Ctrl = stavi ga uz

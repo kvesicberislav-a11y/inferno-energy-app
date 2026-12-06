@@ -1,9 +1,11 @@
 // Ulaz za Cloudflare Worker:
 // - sve stranice i API rute → Next.js aplikacija (OpenNext, .open-next/worker.js nastaje pri buildu)
 // - svaki dan (cron u wrangler.jsonc) → dnevno održavanje: provjera baze, sigurnosna kopija, upozorenja
+// - svaki dan u 20:00 po Zagrebu → podsjetnik online klijentima koji nisu upisali današnji trening
 // - POST /__odrzavanje s tajnim ključem (ODRZAVANJE_KLJUC) → ručno pokretanje istog posla
+//   (?podsjetnik=1 → samo podsjetnik online klijentima)
 import { default as aplikacija } from "./.open-next/worker.js";
-import { dnevnoOdrzavanje } from "./src/odrzavanje/odrzavanje.ts";
+import { dnevnoOdrzavanje, podsjetnikOnline } from "./src/odrzavanje/odrzavanje.ts";
 
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./.open-next/worker.js";
 
@@ -13,6 +15,17 @@ function jednako(a, b) {
   let razlika = 0;
   for (let i = 0; i < a.length; i++) razlika |= a.charCodeAt(i) ^ b.charCodeAt(i);
   return razlika === 0;
+}
+
+// Podsjetnik online klijentima: cron u 18 i 19 h UTC (wrangler.jsonc), šalje se samo kad je u Zagrebu 20 h
+// (zimi je to 19 h UTC, ljeti 18 h UTC).
+const CRON_PODSJETNIK = "0 18,19 * * *";
+
+/** Sat po zagrebačkom vremenu (0–23). */
+function satZagreb(ms) {
+  return Number(
+    new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Zagreb", hour: "2-digit", hourCycle: "h23" }).format(new Date(ms)),
+  );
 }
 
 // Prava adresa aplikacije. www preusmjerava ovamo. Stara workers.dev adresa je isključena (wrangler.jsonc),
@@ -53,6 +66,9 @@ const worker = {
       if (request.method !== "POST" || !env.ODRZAVANJE_KLJUC || !jednako(dobiveni, env.ODRZAVANJE_KLJUC)) {
         return new Response("Not Found", { status: 404 });
       }
+      if (url.searchParams.get("podsjetnik") === "1") {
+        return Response.json(await podsjetnikOnline(env), { headers: { "Cache-Control": "no-store" } });
+      }
       const izvjestaj = await dnevnoOdrzavanje(env, {
         kopija: url.searchParams.get("kopija") !== "0",
         obavijest: url.searchParams.get("obavijest") === "1",
@@ -62,7 +78,11 @@ const worker = {
     return svjezaStranica(await aplikacija.fetch(request, env, ctx));
   },
 
-  async scheduled(_dogadaj, env, ctx) {
+  async scheduled(dogadaj, env, ctx) {
+    if (dogadaj.cron === CRON_PODSJETNIK) {
+      if (satZagreb(dogadaj.scheduledTime) === 20) ctx.waitUntil(podsjetnikOnline(env));
+      return;
+    }
     ctx.waitUntil(dnevnoOdrzavanje(env, { kopija: true, obavijest: true }));
   },
 };

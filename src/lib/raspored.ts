@@ -161,14 +161,23 @@ export function razvijTermine(
   return rez.sort((a, b) => (a.datum + a.vrijeme).localeCompare(b.datum + b.vrijeme));
 }
 
-/** "Ponedjeljak, 27. 10. u 18:00" */
+/**
+ * Online trening: dan treninga bez sata (online klijent trenira sam i sam upisuje serije).
+ * U bazi je to običan termin s vremenom 00:00 – u kalendaru ide u traku „Online” iznad sati.
+ */
+export const BEZ_SATA = "00:00";
+export const jeOnline = (t: { vrijeme: string }) => t.vrijeme === BEZ_SATA;
+
+/** "Ponedjeljak, 27. 10. u 18:00" (online: "Ponedjeljak, 27. 10. – online trening") */
 export function opisTermina(t: Pick<Termin, "datum" | "vrijeme">) {
-  return `${opisDana(t.datum)} u ${t.vrijeme}`;
+  return jeOnline(t) ? `${opisDana(t.datum)} – online trening` : `${opisDana(t.datum)} u ${t.vrijeme}`;
 }
 
 /** "Pon 18:00" za stalni termin */
 export function opisPravila(p: Pick<Pravilo, "dan_u_tjednu" | "vrijeme" | "trajanje_min">) {
-  return `${DANI[p.dan_u_tjednu - 1]} u ${p.vrijeme} (${p.trajanje_min} min)`;
+  return jeOnline(p)
+    ? `${DANI[p.dan_u_tjednu - 1]} – online trening`
+    : `${DANI[p.dan_u_tjednu - 1]} u ${p.vrijeme} (${p.trajanje_min} min)`;
 }
 
 /** Je li termin pomaknut s izvornog dana/sata? */

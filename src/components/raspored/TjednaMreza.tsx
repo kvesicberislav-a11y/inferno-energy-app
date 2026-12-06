@@ -4,7 +4,7 @@ import { useRef, useState, type DragEvent } from "react";
 import { danMjesec, dodajDane, vrijemeZagreb } from "@/lib/datum";
 import { bojaKlijenta } from "@/lib/boje";
 import { kljucTreninga, kratkeSkupine } from "@/lib/kalendar";
-import { jePomaknut, type Termin } from "@/lib/raspored";
+import { jeOnline, jePomaknut, type Termin } from "@/lib/raspored";
 import { DANI_KRATKO } from "@/lib/treninzi";
 
 const VISINA_SATA = 48; // px
@@ -54,11 +54,12 @@ function rasporedi(termini: Termin[]) {
 /**
  * Tjedna mreža termina (Pon–Ned × sati).
  * Dodir na termin otvara radnje, dodir na prazno polje dodaje novi termin.
+ * Online treninzi (dani bez sata) su u traci „Online” iznad sati.
  */
 export function TjednaMreza({
   pon,
   danas,
-  termini,
+  termini: sviTermini,
   imena,
   onTermin,
   onPrazno,
@@ -72,13 +73,14 @@ export function TjednaMreza({
   onOdaberi,
   odabraniTermini = [],
   onOdaberiTermin,
+  onPraznoOnline,
 }: {
   pon: string;
   danas: string;
   termini: Termin[];
   imena: Record<string, string>;
-  /** trening iz kalendara po terminu (ključ klijent|datum): skupine i je li završen */
-  oznake?: Record<string, { skupine: string[]; zavrsen: boolean; nijeDosao?: boolean }>;
+  /** trening iz kalendara po terminu (ključ klijent|datum): skupine, je li završen i koliko je serija upisano */
+  oznake?: Record<string, { skupine: string[]; zavrsen: boolean; nijeDosao?: boolean; upisano?: number }>;
   /** filter: termini koji ne odgovaraju prikazuju se posivljeno */
   istaknut?: (t: Termin) => boolean;
   /** redni broj boje po klijentu */
@@ -97,8 +99,13 @@ export function TjednaMreza({
   onOdaberiTermin?: (t: Termin) => void;
   onTermin: (t: Termin) => void;
   onPrazno: (datum: string, vrijeme: string) => void;
+  /** dodir na prazno mjesto u traci „Online” = novi online trening (samo kad postoje online klijenti) */
+  onPraznoOnline?: (datum: string) => void;
 }) {
   const dani = Array.from({ length: 7 }, (_, i) => dodajDane(pon, i));
+  // online treninzi (bez sata) idu u traku iznad sati, ostali u mrežu
+  const online = sviTermini.filter(jeOnline);
+  const termini = sviTermini.filter((t) => !jeOnline(t));
   const prviSat = Math.min(PRVI_SAT, ...termini.map((t) => Math.floor(minute(t.vrijeme) / 60)));
   const zadnjiSat = Math.max(ZADNJI_SAT, ...termini.map((t) => Math.ceil((minute(t.vrijeme) + t.trajanje) / 60)));
   const sati = Array.from({ length: zadnjiSat - prviSat }, (_, i) => prviSat + i);
@@ -125,6 +132,15 @@ export function TjednaMreza({
     const vrh = e.currentTarget.getBoundingClientRect().top;
     const min = Math.round((prviSat * 60 + ((e.clientY - vrh - odmakY.current) / visinaSata) * 60) / 15) * 15;
     return { datum, min: Math.max(0, Math.min(24 * 60 - (vuceni?.trajanje ?? 60), min)) };
+  }
+
+  /** boja termina: svaki klijent svoja, otkazan / nije došao sivo */
+  function stilTermina(t: Termin) {
+    const oznaka = oznake[kljucTreninga(t.klijentId, t.datum)];
+    const b = bojaKlijenta(boje[t.klijentId]);
+    return t.otkazan || oznaka?.nijeDosao
+      ? { background: "rgba(63, 63, 70, 0.6)", borderColor: "rgb(82, 82, 91)", color: "#a1a1aa" }
+      : { background: b.pozadina, borderColor: b.rub, color: b.tekst };
   }
 
   const isti = (a: Cilj | null, b: Cilj) =>
@@ -161,6 +177,78 @@ export function TjednaMreza({
           </div>
         ))}
       </div>
+
+      {/* online treninzi: dani bez sata (klijent trenira sam i sam upisuje serije) */}
+      {(online.length > 0 || onPraznoOnline) && (
+        <div className={`grid ${stupciMreze} gap-px pb-1`}>
+          <span
+            className={`flex items-center justify-center font-semibold tracking-wide text-sky-300 uppercase ${siroko ? "text-[10px]" : "text-[8px]"}`}
+            style={{ writingMode: "vertical-rl", transform: "rotate(180deg)" }}
+          >
+            Online
+          </span>
+          {dani.map((d) => (
+            <div
+              key={d}
+              className={`flex min-h-9 flex-col gap-0.5 rounded-md border border-sky-500/25 p-0.5 ${d === danas ? "bg-vatra/5" : "bg-povrsina"}`}
+            >
+              {online
+                .filter((t) => t.datum === d)
+                .map((t) => {
+                  const puno = imena[t.klijentId] ?? "Klijent";
+                  const oznaka = oznake[kljucTreninga(t.klijentId, t.datum)];
+                  const prigusen = istaknut ? !istaknut(t) : false;
+                  const odabran = odabraniTermini.includes(t.kljuc);
+                  return (
+                    <button
+                      key={t.kljuc}
+                      type="button"
+                      onClick={(e) => {
+                        if (onOdaberiTermin && (e.ctrlKey || e.metaKey)) onOdaberiTermin(t);
+                        else onTermin(t);
+                      }}
+                      aria-pressed={onOdaberiTermin ? odabran : undefined}
+                      title={`${puno} · online trening${t.pravilo ? "" : " · samo jednom"}${
+                        oznaka?.zavrsen
+                          ? " · odrađen"
+                          : oznaka?.upisano
+                            ? " · klijent upisuje"
+                            : oznaka?.nijeDosao
+                              ? " · nije odradio"
+                              : ""
+                      }`}
+                      className={`relative w-full overflow-hidden rounded-md border-2 px-0.5 py-0.5 text-left leading-tight shadow-sm active:scale-[0.97] ${
+                        t.pravilo ? "border-solid" : "border-dashed"
+                      } ${t.otkazan ? "line-through" : ""} ${prigusen ? "opacity-25" : ""} ${odabran ? "ring-2 ring-red-500" : ""}`}
+                      style={stilTermina(t)}
+                    >
+                      <span className={`block truncate font-semibold ${siroko ? "text-sm" : "text-[11px]"}`}>
+                        {oznaka?.zavrsen ? "✓ " : oznaka?.upisano ? "◐ " : oznaka?.nijeDosao ? "✗ " : ""}
+                        {jePomaknut(t) ? "↻ " : ""}
+                        {siroko ? puno : puno.split(" ")[0]}
+                      </span>
+                      {oznaka?.skupine.length ? (
+                        <span className={`block truncate font-medium opacity-90 ${siroko ? "text-xs" : "text-[10px]"}`}>
+                          {siroko ? oznaka.skupine.join(" · ") : kratkeSkupine(oznaka.skupine)}
+                        </span>
+                      ) : null}
+                    </button>
+                  );
+                })}
+              {onPraznoOnline && (
+                <button
+                  type="button"
+                  aria-label={`Novi online trening ${danMjesec(d)}`}
+                  onClick={() => onPraznoOnline(d)}
+                  className="flex min-h-6 flex-1 items-center justify-center rounded text-sm text-sky-300/50 active:bg-sky-500/20"
+                >
+                  +
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* sati */}
       <div className={`grid ${stupciMreze} gap-px`}>
@@ -259,11 +347,7 @@ export function TjednaMreza({
               const oznaka = oznake[kljucTreninga(t.klijentId, t.datum)];
               const prigusen = istaknut ? !istaknut(t) : false;
               // svaki klijent svoja boja; vrsta termina po rubu: isprekidan = samo jednom, ↻ = pomaknut, sivo = otkazan
-              const b = bojaKlijenta(boje[t.klijentId]);
-              const sivo = t.otkazan || oznaka?.nijeDosao;
-              const stil = sivo
-                ? { background: "rgba(63, 63, 70, 0.6)", borderColor: "rgb(82, 82, 91)", color: "#a1a1aa" }
-                : { background: b.pozadina, borderColor: b.rub, color: b.tekst };
+              const stil = stilTermina(t);
               return (
                 <button
                   key={t.kljuc}

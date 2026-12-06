@@ -1,7 +1,7 @@
 "use client";
 
 import { danasZagreb, opisDana } from "@/lib/datum";
-import { jePomaknut, type Termin } from "@/lib/raspored";
+import { jeOnline, jePomaknut, type Termin } from "@/lib/raspored";
 
 /** Termini grupirani po danima. Ako je `onOdabir` zadan, termin se može dodirnuti (trener). */
 export function PopisTermina({
@@ -35,16 +35,16 @@ export function PopisTermina({
               const sadrzaj = (
                 <>
                   <span
-                    className={`w-14 shrink-0 text-lg font-bold tabular-nums ${t.otkazan ? "text-tekst-2 line-through" : ""}`}
+                    className={`w-14 shrink-0 font-bold tabular-nums ${jeOnline(t) ? "text-sm text-sky-300" : "text-lg"} ${t.otkazan ? "text-tekst-2 line-through" : ""}`}
                   >
-                    {t.vrijeme}
+                    {jeOnline(t) ? "Online" : t.vrijeme}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate font-semibold ${t.otkazan ? "text-tekst-2 line-through" : ""}`}>
                       {prikaziIme ? (imena?.[t.klijentId] ?? "Klijent") : "Trening s trenerom"}
                     </span>
                     <span className="block truncate text-xs text-tekst-2">
-                      {t.trajanje} min
+                      {jeOnline(t) ? "online trening" : `${t.trajanje} min`}
                       {t.otkazan ? " · otkazano" : jePomaknut(t) ? " · pomaknuto" : ""}
                       {!t.pravilo ? " · dodatni" : ""}
                       {t.napomena ? ` · ${t.napomena}` : ""}

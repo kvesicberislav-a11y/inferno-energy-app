@@ -277,25 +277,23 @@ export function KlijentDetalji() {
         <>
           {profil.arhivirano ? null : (profil.nacin ?? "uzivo") === "uzivo" ? (
             <TerminiKlijenta klijentId={profil.id} ime={ime} />
-          ) : (
-            <p className="text-sm text-tekst-2">Online klijent – termini s tobom vode se samo za klijente uživo.</p>
-          )}
-          {(profil.nacin ?? "uzivo") === "uzivo" ? (
-            <Link
-              href="/trener/raspored"
-              className="flex items-center justify-between gap-3 rounded-3xl border border-rub bg-povrsina p-5 active:scale-[0.99]"
-            >
-              <span>
-                <span className="block text-lg font-semibold">Treninzi u kalendaru</span>
-                <span className="block text-sm text-tekst-2">
-                  Klijent uživo: trening slažeš i upisuješ u Rasporedu. Dodirni njegov termin.
-                </span>
-              </span>
-              <span className="text-2xl text-tekst-2">›</span>
-            </Link>
           ) : null}
-          {/* uživo: kartica programa samo ako mu je ostao stari program (da ga se može ukloniti) */}
-          <ProgramKlijenta klijentId={profil.id} ime={ime} samoAkoPostoji={(profil.nacin ?? "uzivo") === "uzivo"} />
+          <Link
+            href="/trener/raspored"
+            className="flex items-center justify-between gap-3 rounded-3xl border border-rub bg-povrsina p-5 active:scale-[0.99]"
+          >
+            <span>
+              <span className="block text-lg font-semibold">Treninzi u kalendaru</span>
+              <span className="block text-sm text-tekst-2">
+                {(profil.nacin ?? "uzivo") === "uzivo"
+                  ? "Klijent uživo: trening slažeš i upisuješ u Rasporedu. Dodirni njegov termin."
+                  : "Online klijent: dane treninga dodaješ u Rasporedu (traka „Online”, dodirni +) i slažeš plan. Serije upisuje klijent."}
+              </span>
+            </span>
+            <span className="text-2xl text-tekst-2">›</span>
+          </Link>
+          {/* kartica starog programa samo ako mu je ostao (da ga se može ukloniti) – treninzi se slažu u Rasporedu */}
+          <ProgramKlijenta klijentId={profil.id} ime={ime} samoAkoPostoji />
           <BazneVjezbe klijentId={profil.id} ime={ime} />
           <PovijestTreninga klijentId={profil.id} />
           <VjezbeKlijenta klijentId={profil.id} />

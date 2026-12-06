@@ -25,8 +25,9 @@
     }
   ],
   // Dnevno održavanje u 02:15 UTC (03:15 zimi / 04:15 ljeti po zagrebačkom vremenu).
+  // Podsjetnik online klijentima u 18 i 19 h UTC – šalje se samo u onom koji je 20:00 u Zagrebu (worker.mjs).
   "triggers": {
-    "crons": ["15 2 * * *"]
+    "crons": ["15 2 * * *", "0 18,19 * * *"]
   },
   // Stara workers.dev adresa (inferno-energy-app.kvesic-berislav.workers.dev) je ISKLJUČENA od 6. 12. 2026.:
   // aplikacija je samo na infernoenergy.hr. preview_urls ostaje uključen jer daje testnu adresu

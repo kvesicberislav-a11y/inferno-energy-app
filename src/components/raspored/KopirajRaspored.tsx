@@ -5,7 +5,7 @@ import { Ploca } from "@/components/Ploca";
 import { Cip, Gumb, Poruka, Ucitavanje } from "@/components/ui";
 import { danMjesec, dodajDane } from "@/lib/datum";
 import { prevediGresku } from "@/lib/greske";
-import type { Termin } from "@/lib/raspored";
+import { jeOnline, type Termin } from "@/lib/raspored";
 import { supabase } from "@/lib/supabase/client";
 import { DANI_KRATKO } from "@/lib/treninzi";
 import { useRaspored } from "./useRaspored";
@@ -126,7 +126,9 @@ export function KopirajRaspored({
                   <p key={d}>
                     <span className="font-semibold">{DANI_KRATKO[i]}</span>{" "}
                     <span className="text-tekst-2">
-                      {dana.map((t) => `${(izvor.imena[t.klijentId] ?? "Klijent").split(" ")[0]} ${t.vrijeme}`).join(", ")}
+                      {dana
+                        .map((t) => `${(izvor.imena[t.klijentId] ?? "Klijent").split(" ")[0]} ${jeOnline(t) ? "online" : t.vrijeme}`)
+                        .join(", ")}
                     </span>
                   </p>
                 ) : null;

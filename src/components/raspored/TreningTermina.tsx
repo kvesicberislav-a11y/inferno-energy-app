@@ -21,7 +21,7 @@ import {
   type TreningKalendara,
   type TreningVjezba,
 } from "@/lib/kalendar";
-import { opisTermina, type Termin } from "@/lib/raspored";
+import { jeOnline, opisTermina, type Termin } from "@/lib/raspored";
 import { supabase } from "@/lib/supabase/client";
 import { opisCilja, opisOdradjenih, poSkupinama, sazmiSerije, type Vjezba } from "@/lib/treninzi";
 import { KopirajTrening } from "./KopirajTrening";
@@ -33,6 +33,7 @@ type Stanje = { kljuc: string; trening: TreningKalendara | null; greska: string 
  * Trening jednog termina (klijent uživo, jedan datum).
  * „Plan”: mišićne skupine → vježbe s najboljim rezultatom klijenta → serije × ponavljanja × kg.
  * „Trening”: trener upisuje što je klijent stvarno odradio.
+ * Online trening (dan bez sata): plan isto, a „Ostvareno” pokazuje što je klijent sam upisao uz plan.
  */
 export function TreningTermina({
   termin,
@@ -54,11 +55,15 @@ export function TreningTermina({
 }) {
   const klijentId = termin.klijentId;
   const datum = termin.datum;
+  const online = jeOnline(termin);
   const kljuc = `${klijentId}|${datum}`;
   const [stanje, setStanje] = useState<Stanje | null>(null);
   const [verzija, setVerzija] = useState(0);
   const { bazne, podaci, kilaze, osvjezi: osvjeziKilaze } = useBazneIKilaze(klijentId);
-  const [nacin, setNacin] = useState<"plan" | "trening">(datum === danasZagreb() ? "trening" : "plan");
+  // online: dok trener ne odabere, „Ostvareno” ako je klijent već nešto upisao, inače „Plan”
+  const [odabraniNacin, setNacin] = useState<"plan" | "trening" | null>(
+    online ? null : datum === danasZagreb() ? "trening" : "plan",
+  );
   const [skupineOtvorene, setSkupineOtvorene] = useState(false);
   const [dodavanje, setDodavanje] = useState<string | null>(null);
   const [forma, setForma] = useState<TreningVjezba | null>(null);
@@ -265,6 +270,8 @@ export function TreningTermina({
 
   const imaPlan = Boolean(trening && (trening.skupine.length || trening.vjezbe.length));
   const upisanih = trening?.serije.filter((s) => s.plan_vjezba_id === null).length ?? 0;
+  const nacin = odabraniNacin ?? (upisanih > 0 ? "trening" : "plan");
+  const imeKratko = ime.split(" ")[0];
 
   return (
     <Ploca naslov={ime} onZatvori={onZatvori}>
@@ -273,14 +280,17 @@ export function TreningTermina({
           <div className="min-w-0">
             <p className={`font-semibold ${termin.otkazan ? "text-tekst-2 line-through" : ""}`}>{opisTermina(termin)}</p>
             <p className="text-sm text-tekst-2">
-              {termin.trajanje} min{termin.otkazan ? " · otkazan" : ""}
+              {online ? "Online · serije upisuje klijent" : `${termin.trajanje} min`}
+              {termin.otkazan ? " · otkazan" : ""}
               {trening?.skupine.length ? ` · ${nazivTreninga(trening)}` : ""}
             </p>
           </div>
           <div className="flex shrink-0 gap-2">
-            <Gumb varijanta="sporedni" malen onClick={onOsoba}>
-              + Osoba
-            </Gumb>
+            {!online && (
+              <Gumb varijanta="sporedni" malen onClick={onOsoba}>
+                + Osoba
+              </Gumb>
+            )}
             <Gumb varijanta="sporedni" malen onClick={onTermin}>
               Termin ›
             </Gumb>
@@ -291,7 +301,7 @@ export function TreningTermina({
           {(
             [
               ["plan", "Plan"],
-              ["trening", "Trening (upis)"],
+              ["trening", online ? `Ostvareno${upisanih ? ` (${upisanih})` : ""}` : "Trening (upis)"],
             ] as const
           ).map(([k, o]) => (
             <button
@@ -311,7 +321,9 @@ export function TreningTermina({
 
         {trening?.nijeDosao && (
           <div className="flex flex-col gap-2 rounded-2xl border border-zinc-600 bg-zinc-700/40 p-4">
-            <p className="font-semibold">✗ {ime.split(" ")[0]} nije došao na ovaj trening.</p>
+            <p className="font-semibold">
+              ✗ {imeKratko} {online ? "nije odradio ovaj trening." : "nije došao na ovaj trening."}
+            </p>
             <p className="text-sm text-tekst-2">
               Ne ulazi u statistiku.{imaPlan ? " Plan je spremljen – na sljedećem treningu ga kopiraj s „Kopiraj plan”." : ""}
             </p>
@@ -321,14 +333,14 @@ export function TreningTermina({
               disabled={radi}
               className="self-start text-sm text-tekst-2 underline"
             >
-              Ipak je došao
+              {online ? "Ipak je odradio" : "Ipak je došao"}
             </button>
           </div>
         )}
 
         {stanje?.kljuc !== kljuc ? (
           <Ucitavanje />
-        ) : trening?.nijeDosao && nacin === "trening" ? null : !imaPlan ? (
+        ) : trening?.nijeDosao && nacin === "trening" && !online ? null : !imaPlan ? (
           <div className="flex flex-col gap-3">
             <p className="text-tekst-2">
               {nacin === "plan" ? "Još nema plana za ovaj trening." : "Nema plana. Prebaci na „Plan” i dodaj vježbe."}
@@ -419,11 +431,13 @@ export function TreningTermina({
               </div>
             ) : trening!.zavrsen ? (
               <div className="flex flex-col gap-2">
-                <Poruka tip="uspjeh">Trening je završen. 💪</Poruka>
+                <Poruka tip="uspjeh">{online ? `${imeKratko} je završio trening. 💪` : "Trening je završen. 💪"}</Poruka>
                 <button type="button" onClick={() => zavrsi(false)} className="self-center text-sm text-tekst-2 underline">
                   Ipak nije završen
                 </button>
               </div>
+            ) : online && upisanih === 0 ? (
+              <Poruka>{imeKratko} još nije upisao serije. Kad upiše, ovdje vidiš plan i ostvareno.</Poruka>
             ) : (
               <Gumb onClick={() => zavrsi(true)} disabled={radi || upisanih === 0}>
                 {upisanih === 0 ? "Upiši serije (dodirni vježbu)" : "Završi trening"}
@@ -434,7 +448,7 @@ export function TreningTermina({
 
         {stanje?.kljuc === kljuc && !trening?.nijeDosao && !trening?.zavrsen && upisanih === 0 && (
           <Gumb varijanta="sporedni" malen onClick={() => oznaciNijeDosao(true)} disabled={radi}>
-            ✗ Nije došao
+            {online ? "✗ Nije odradio" : "✗ Nije došao"}
           </Gumb>
         )}
       </div>

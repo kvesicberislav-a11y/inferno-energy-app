@@ -5,7 +5,7 @@ import { Ploca } from "@/components/Ploca";
 import { Cip, Gumb, Poruka } from "@/components/ui";
 import { danasZagreb, dodajDane } from "@/lib/datum";
 import { prevediGresku } from "@/lib/greske";
-import { opisTermina } from "@/lib/raspored";
+import { BEZ_SATA, opisTermina } from "@/lib/raspored";
 import { supabase } from "@/lib/supabase/client";
 import { DANI, danUTjednu } from "@/lib/treninzi";
 import { obavijestiKlijenta } from "./useRaspored";
@@ -22,8 +22,10 @@ const brojTermina = (n: number) => (n === 1 ? "termin" : "termina");
 /**
  * Trener: novi termin iz kalendara – jedan ili više klijenata, jedan ili više dana
  * (Ctrl + klik u kalendaru ili „+ Još jedan dan”), svaki tjedan ili samo jednom.
+ * `online`: dan online treninga (bez sata i trajanja) za online klijente – serije upisuje klijent.
  */
 export function NoviTermin({
+  online = false,
   termini: pocetni,
   trajanje: pocetnoTrajanje = 60,
   stalni: pocetnoStalni = false,
@@ -31,6 +33,8 @@ export function NoviTermin({
   onGotovo,
   onZatvori,
 }: {
+  /** online trening: bez sata (u bazi 00:00), nude se samo online klijenti */
+  online?: boolean;
   termini: MjestoTermina[];
   /** „+ Osoba” u postojećem terminu: isto trajanje i ponavljanje kao taj termin */
   trajanje?: number;
@@ -43,7 +47,9 @@ export function NoviTermin({
   const [klijenti, setKlijenti] = useState<{ id: string; ime: string }[] | null>(null);
   const [odabrani, setOdabrani] = useState<string[]>([]);
   const [redovi, setRedovi] = useState<MjestoTermina[]>(() =>
-    [...pocetni].sort((a, b) => `${a.datum} ${a.vrijeme}`.localeCompare(`${b.datum} ${b.vrijeme}`)),
+    [...pocetni]
+      .map((r) => (online ? { ...r, vrijeme: BEZ_SATA } : r))
+      .sort((a, b) => `${a.datum} ${a.vrijeme}`.localeCompare(`${b.datum} ${b.vrijeme}`)),
   );
   const [trajanje, setTrajanje] = useState(pocetnoTrajanje);
   const [stalni, setStalni] = useState(pocetnoStalni);
@@ -53,12 +59,14 @@ export function NoviTermin({
 
   useEffect(() => {
     let aktivno = true;
-    supabase()
+    let upit = supabase()
       .from("profili")
       .select("id, ime, email")
       .eq("uloga", "klijent")
-      .eq("nacin", "uzivo")
-      .eq("aktivan", true)
+      .eq("nacin", online ? "online" : "uzivo")
+      .eq("aktivan", true);
+    if (online) upit = upit.is("arhivirano", null);
+    upit
       .order("ime")
       .then(({ data, error }) => {
         if (!aktivno) return;
@@ -68,7 +76,7 @@ export function NoviTermin({
     return () => {
       aktivno = false;
     };
-  }, []);
+  }, [online]);
 
   function promijeni(id: string) {
     setOdabrani((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]));
@@ -80,8 +88,14 @@ export function NoviTermin({
 
   function josJedanDan() {
     setRedovi((r) => {
-      const zadnji = r[r.length - 1] ?? { datum: danasZagreb(), vrijeme: "18:00" };
-      return [...r, { datum: zadnji.datum ? dodajDane(zadnji.datum, 1) : danasZagreb(), vrijeme: zadnji.vrijeme || "18:00" }];
+      const zadnji = r[r.length - 1] ?? { datum: danasZagreb(), vrijeme: online ? BEZ_SATA : "18:00" };
+      return [
+        ...r,
+        {
+          datum: zadnji.datum ? dodajDane(zadnji.datum, 1) : danasZagreb(),
+          vrijeme: online ? BEZ_SATA : zadnji.vrijeme || "18:00",
+        },
+      ];
     });
   }
 
@@ -92,12 +106,20 @@ export function NoviTermin({
   );
   const opisRedova = (rr: MjestoTermina[]) =>
     rr
-      .map((r) => (stalni ? `${DANI[danUTjednu(r.datum) - 1].toLowerCase()} u ${r.vrijeme}` : opisTermina(r)))
+      .map((r) =>
+        stalni
+          ? `${DANI[danUTjednu(r.datum) - 1].toLowerCase()}${online ? "" : ` u ${r.vrijeme}`}`
+          : online
+            ? opisTermina(r).replace(" – online trening", "")
+            : opisTermina(r),
+      )
       .join(", ");
 
   async function spremi() {
     if (odabrani.length === 0) return setGreska("Odaberi barem jednog klijenta.");
-    if (redovi.length === 0 || redovi.some((r) => !r.datum || !r.vrijeme)) return setGreska("Odaberi datum i vrijeme.");
+    if (redovi.length === 0 || redovi.some((r) => !r.datum || !r.vrijeme)) {
+      return setGreska(online ? "Odaberi datum." : "Odaberi datum i vrijeme.");
+    }
     if (!stalni && redovi.some((r) => r.datum < danasZagreb())) {
       return setGreska("Neki dan je prošao. Odaberi današnji ili kasniji datum.");
     }
@@ -129,15 +151,19 @@ export function NoviTermin({
       return setGreska(prevediGresku(error.message));
     }
     const kada = opisRedova(jedinstveni);
-    const promjena = stalni
-      ? `Novi stalni ${jedinstveni.length === 1 ? "termin" : "termini"} (svaki tjedan): ${kada}.`
-      : jedinstveni.length === 1
-        ? `Dodan je termin: ${kada}.`
-        : `Dodani su termini: ${kada}.`;
+    const promjena = online
+      ? stalni
+        ? `Online trening svaki tjedan: ${kada}.`
+        : `Online ${jedinstveni.length === 1 ? "trening" : "treninzi"}: ${kada}.`
+      : stalni
+        ? `Novi stalni ${jedinstveni.length === 1 ? "termin" : "termini"} (svaki tjedan): ${kada}.`
+        : jedinstveni.length === 1
+          ? `Dodan je termin: ${kada}.`
+          : `Dodani su termini: ${kada}.`;
     await Promise.all(odabrani.map((k) => obavijestiKlijenta(k, promjena)));
     setRadi(false);
     const imena = odabrani.map((id) => klijenti?.find((k) => k.id === id)?.ime.split(" ")[0] ?? "klijent").join(", ");
-    onGotovo(`Dodano – ${imena}: ${stalni ? `svaki tjedan, ${kada}` : kada}.`);
+    onGotovo(`Dodano${online ? " (online)" : ""} – ${imena}: ${stalni ? `svaki tjedan, ${kada}` : kada}.`);
   }
 
   const u = upit.trim().toLowerCase();
@@ -147,8 +173,16 @@ export function NoviTermin({
   const ukupno = jedinstveni.length;
 
   return (
-    <Ploca naslov={jedan ? "Novi termin" : `Novi termini (${ukupno})`} onZatvori={onZatvori}>
+    <Ploca
+      naslov={online ? (jedan ? "Novi online trening" : `Novi online treninzi (${ukupno})`) : jedan ? "Novi termin" : `Novi termini (${ukupno})`}
+      onZatvori={onZatvori}
+    >
       <div className="flex flex-col gap-4">
+        {online && (
+          <p className="-mt-1 text-sm text-tekst-2">
+            Dan treninga bez sata. Plan složiš kao za uživo, a odrađene serije upisuje klijent u aplikaciji.
+          </p>
+        )}
         <div className="grid grid-cols-2 gap-1 rounded-2xl border border-rub bg-povrsina-2 p-1" role="group" aria-label="Ponavljanje">
           {(
             [
@@ -169,7 +203,7 @@ export function NoviTermin({
         </div>
 
         {jedan ? (
-          <div className="grid grid-cols-2 gap-3">
+          <div className={`grid gap-3 ${online ? "grid-cols-1" : "grid-cols-2"}`}>
             <label className="flex flex-col gap-1">
               <span className="text-sm text-tekst-2">{stalni ? "Od datuma" : "Datum"}</span>
               <input
@@ -179,23 +213,28 @@ export function NoviTermin({
                 className={POLJE}
               />
             </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-sm text-tekst-2">Vrijeme</span>
-              <input
-                type="time"
-                value={redovi[0].vrijeme}
-                onChange={(e) => promijeniRed(0, { vrijeme: e.target.value })}
-                className={POLJE}
-              />
-            </label>
+            {!online && (
+              <label className="flex flex-col gap-1">
+                <span className="text-sm text-tekst-2">Vrijeme</span>
+                <input
+                  type="time"
+                  value={redovi[0].vrijeme}
+                  onChange={(e) => promijeniRed(0, { vrijeme: e.target.value })}
+                  className={POLJE}
+                />
+              </label>
+            )}
           </div>
         ) : (
           <div className="flex flex-col gap-2">
             <span className="text-sm text-tekst-2">
-              {stalni ? "Dani (od datuma)" : "Termini"} – {ukupno} {brojTermina(ukupno)}
+              {stalni ? "Dani (od datuma)" : online ? "Dani" : "Termini"} – {ukupno} {online ? (ukupno === 1 ? "dan" : "dana") : brojTermina(ukupno)}
             </span>
             {redovi.map((r, i) => (
-              <div key={i} className="grid grid-cols-[minmax(0,1fr)_7rem_2.75rem] items-center gap-2">
+              <div
+                key={i}
+                className={`grid items-center gap-2 ${online ? "grid-cols-[minmax(0,1fr)_2.75rem]" : "grid-cols-[minmax(0,1fr)_7rem_2.75rem]"}`}
+              >
                 <input
                   type="date"
                   aria-label={`Datum ${i + 1}`}
@@ -203,13 +242,15 @@ export function NoviTermin({
                   onChange={(e) => promijeniRed(i, { datum: e.target.value })}
                   className={POLJE_MALO}
                 />
-                <input
-                  type="time"
-                  aria-label={`Vrijeme ${i + 1}`}
-                  value={r.vrijeme}
-                  onChange={(e) => promijeniRed(i, { vrijeme: e.target.value })}
-                  className={POLJE_MALO}
-                />
+                {!online && (
+                  <input
+                    type="time"
+                    aria-label={`Vrijeme ${i + 1}`}
+                    value={r.vrijeme}
+                    onChange={(e) => promijeniRed(i, { vrijeme: e.target.value })}
+                    className={POLJE_MALO}
+                  />
+                )}
                 <button
                   type="button"
                   aria-label={`Makni termin ${i + 1}`}
@@ -229,16 +270,18 @@ export function NoviTermin({
           + Još jedan dan
         </button>
 
-        <div className="flex flex-col gap-2">
-          <span className="text-sm text-tekst-2">Trajanje</span>
-          <div className="grid grid-cols-4 gap-2">
-            {[30, 45, 60, 90].map((m) => (
-              <Cip key={m} aktivan={trajanje === m} onClick={() => setTrajanje(m)}>
-                {m} min
-              </Cip>
-            ))}
+        {!online && (
+          <div className="flex flex-col gap-2">
+            <span className="text-sm text-tekst-2">Trajanje</span>
+            <div className="grid grid-cols-4 gap-2">
+              {[30, 45, 60, 90].map((m) => (
+                <Cip key={m} aktivan={trajanje === m} onClick={() => setTrajanje(m)}>
+                  {m} min
+                </Cip>
+              ))}
+            </div>
           </div>
-        </div>
+        )}
 
         <div className="flex flex-col gap-2">
           <span className="text-sm text-tekst-2">
@@ -257,7 +300,11 @@ export function NoviTermin({
           {klijenti === null ? (
             <p className="text-sm text-tekst-2">Učitavam…</p>
           ) : ponudjeni.length === 0 ? (
-            <Poruka>{klijenti.length === 0 ? "Nema klijenata označenih kao „uživo”." : "Svi klijenti „uživo” već su u ovom terminu."}</Poruka>
+            <Poruka>
+              {klijenti.length === 0
+                ? `Nema klijenata označenih kao „${online ? "online" : "uživo"}”.`
+                : `Svi klijenti „${online ? "online" : "uživo"}” već su u ovom terminu.`}
+            </Poruka>
           ) : (
             <div className="flex flex-wrap gap-2">
               {prikazani.map((k) => (
@@ -274,7 +321,15 @@ export function NoviTermin({
         <Gumb onClick={spremi} disabled={radi || odabrani.length === 0 || ukupno === 0}>
           {radi
             ? "Spremam…"
-            : `${ukupno > 1 ? `Dodaj ${ukupno} termina` : "Dodaj termin"}${
+            : `${
+                online
+                  ? ukupno > 1
+                    ? `Dodaj ${ukupno} treninga`
+                    : "Dodaj trening"
+                  : ukupno > 1
+                    ? `Dodaj ${ukupno} termina`
+                    : "Dodaj termin"
+              }${
                 odabrani.length > 1 ? ` (${odabrani.length} ${odabrani.length < 5 ? "klijenta" : "klijenata"})` : ""
               }`}
         </Gumb>

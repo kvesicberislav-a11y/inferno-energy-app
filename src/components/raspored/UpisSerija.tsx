@@ -45,8 +45,12 @@ const promijenjen = (r: Red, n: Nacin) =>
   r.kg !== tekstOpterecenja(r.spremljeno) ||
   !istiNacin(r.spremljeno, n);
 
-/** Trener na treningu upisuje koliko je klijent stvarno napravio (serija po serija). */
+/**
+ * Upis koliko je klijent stvarno napravio (serija po serija):
+ * uživo upisuje trener na treningu, online klijent upisuje sam.
+ */
 export function UpisSerija({
+  uvod = null,
   klijentId,
   treningId,
   tv,
@@ -57,6 +61,8 @@ export function UpisSerija({
   onPromjena,
   onZatvori,
 }: {
+  /** iznad plana (klijent: video vježbe) */
+  uvod?: ReactNode;
   klijentId: string;
   treningId: string;
   tv: TreningVjezba;
@@ -76,11 +82,12 @@ export function UpisSerija({
   const [zavrsena, setZavrsena] = useState(tv.zavrsena);
   const [oznacava, setOznacava] = useState(false);
 
-  /** Klijent je odradio manje serija nego u planu: trener potvrđuje vježbu kao gotovu (plan ostaje zapisan). */
+  /** Odrađeno manje serija nego u planu: vježba se potvrđuje kao gotova (plan ostaje zapisan). */
   async function oznaciGotovo(da: boolean) {
     setGreska(null);
     setOznacava(true);
-    const { error } = await supabase().from("trening_vjezbe").update({ zavrsena: da }).eq("id", tv.id);
+    // funkcija u bazi: smije trener, a online klijent na svom treningu
+    const { error } = await supabase().rpc("oznaci_vjezbu_gotovom", { p_id: tv.id, p_gotova: da });
     setOznacava(false);
     if (error) return setGreska(prevediGresku(error.message));
     setZavrsena(da);
@@ -188,6 +195,7 @@ export function UpisSerija({
   return (
     <Ploca naslov={tv.vjezba?.naziv ?? "Vježba"} onZatvori={onZatvori}>
       <div className="flex flex-col gap-4">
+        {uvod}
         <div className="rounded-2xl bg-povrsina-2 px-4 py-3">
           <p className="text-sm text-tekst-2">Plan</p>
           <p className="text-xl font-bold tabular-nums">{opisCilja(tv)}</p>
