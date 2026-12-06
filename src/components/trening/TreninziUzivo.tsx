@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { Ploca } from "@/components/Ploca";
 import { useRaspored } from "@/components/raspored/useRaspored";
 import { PrikazStalneNapomene } from "@/components/trening/StalnaNapomena";
+import { TjedanNavigacija, useNajranijiTrening } from "@/components/trening/TjedanNavigacija";
 import { useStalneNapomene } from "@/components/trening/useBazneIKilaze";
 import { useDanas } from "@/components/useDanas";
 import { Kartica, Poruka, Ucitavanje } from "@/components/ui";
 import { VideoVjezbe } from "@/components/vjezbe/VideoVjezbe";
-import { dodajDane, opisDana } from "@/lib/datum";
+import { dodajDane, opisDana, ponedjeljak } from "@/lib/datum";
 import { prevediGresku } from "@/lib/greske";
 import {
   SELECT_TRENINGA,
@@ -23,17 +24,64 @@ import { opisCilja, opisOdradjene, opisOdradjenih, poSkupinama } from "@/lib/tre
 
 type Stanje = { kljuc: string; treninzi: TreningKalendara[]; greska: string | null };
 
-/** Klijent uživo: treninzi koje mu je trener složio u kalendaru (samo pregled, upisuje trener). */
+/** Pregled vježbe iz plana (samo čitanje): video, plan, napomene i upisane serije. */
+export function PregledVjezbe({
+  t,
+  tv,
+  stalnaNapomena,
+  onZatvori,
+}: {
+  t: TreningKalendara;
+  tv: TreningVjezba;
+  stalnaNapomena?: string | null;
+  onZatvori: () => void;
+}) {
+  const upisane = serijeVjezbe(t, tv.vjezba_id);
+  return (
+    <Ploca naslov={tv.vjezba?.naziv ?? "Vježba"} onZatvori={onZatvori}>
+      <div className="flex flex-col gap-4">
+        <VideoVjezbe url={tv.vjezba?.youtube_url ?? null} naslov={tv.vjezba?.naziv ?? "Video"} />
+        <div className="rounded-2xl bg-povrsina-2 px-4 py-3">
+          <p className="text-sm text-tekst-2">Plan</p>
+          <p className="text-xl font-bold tabular-nums">{opisCilja(tv)}</p>
+          {tv.napomena && <p className="mt-1 text-sm text-amber-200">{tv.napomena}</p>}
+        </div>
+        <PrikazStalneNapomene tekst={stalnaNapomena ?? undefined} />
+        {upisane.length > 0 && (
+          <div className="flex flex-col gap-1">
+            <p className="text-sm font-semibold">Odrađeno</p>
+            {upisane.map((s) => (
+              <p key={s.id} className="text-tekst-2 tabular-nums">
+                {s.redni_broj}. serija: {opisOdradjene(s)}
+              </p>
+            ))}
+          </div>
+        )}
+        {tv.vjezba?.opis && <p className="whitespace-pre-line text-tekst-2">{tv.vjezba.opis}</p>}
+      </div>
+    </Ploca>
+  );
+}
+
+/**
+ * Klijent uživo: treninzi koje mu je trener složio u kalendaru (samo pregled, upisuje trener).
+ * Prikaz po tjednima (pon–ned): prvo ovaj tjedan, strelicama unatrag do prvog treninga
+ * i tjedan unaprijed.
+ */
 export function TreninziUzivo({ klijentId }: { klijentId: string }) {
   const danas = useDanas();
-  const od = dodajDane(danas, -7);
-  const doDana = dodajDane(danas, 14);
-  const kljuc = `${klijentId}|${od}`;
+  const tekuciPon = ponedjeljak(danas);
+  // null = ovaj tjedan (prati današnji dan i nakon ponoći)
+  const [odabraniPon, setOdabraniPon] = useState<string | null>(null);
+  const pon = odabraniPon ?? tekuciPon;
+  const ned = dodajDane(pon, 6);
+  const kljuc = `${klijentId}|${pon}`;
   const [stanje, setStanje] = useState<Stanje | null>(null);
   const [otvoren, setOtvoren] = useState<string | null>(null);
   const [vjezba, setVjezba] = useState<{ t: TreningKalendara; tv: TreningVjezba } | null>(null);
+  const najraniji = useNajranijiTrening(klijentId);
   // plan vrijedi samo za dan na koji klijent stvarno ima termin (ne otkazan)
-  const { raspored } = useRaspored(klijentId, od, doDana);
+  const { raspored } = useRaspored(klijentId, pon, ned);
   // stalne napomene trenera uz vježbe (npr. "sjedalo lvl3")
   const napomene = useStalneNapomene(klijentId);
 
@@ -44,8 +92,8 @@ export function TreninziUzivo({ klijentId }: { klijentId: string }) {
       .select(SELECT_TRENINGA)
       .eq("klijent_id", klijentId)
       .eq("iz_kalendara", true)
-      .gte("datum", od)
-      .lte("datum", doDana)
+      .gte("datum", pon)
+      .lte("datum", ned)
       .order("datum")
       .then(({ data, error }) => {
         if (!aktivno) return;
@@ -58,33 +106,14 @@ export function TreninziUzivo({ klijentId }: { klijentId: string }) {
     return () => {
       aktivno = false;
     };
-  }, [klijentId, od, doDana, kljuc]);
+  }, [klijentId, pon, ned, kljuc]);
 
-  if (stanje?.kljuc !== kljuc || !raspored) return <Ucitavanje />;
-  if (stanje.greska) return <Poruka tip="greska">{stanje.greska}</Poruka>;
-
-  const daniSTerminom = new Set(raspored.termini.filter((x) => !x.otkazan).map((x) => x.datum));
-  // prošli trening s upisanim serijama ostaje vidljiv i ako je termin u međuvremenu promijenjen
-  const vidljivi = stanje.treninzi.filter(
-    (t) => daniSTerminom.has(t.datum) || (t.datum < danas && (t.zavrsen || t.serije.length > 0)),
-  );
-  const prosli = vidljivi.filter((t) => t.datum < danas);
-  const nadolazeci = vidljivi.filter((t) => t.datum >= danas);
-  const zadnjiProsli = prosli[prosli.length - 1] ?? null;
-  // otvoren je današnji (ili prvi sljedeći) trening, dok klijent ne odabere drugi
-  const prikazan = otvoren ?? nadolazeci[0]?.id ?? null;
-
-  if (vidljivi.length === 0) {
-    return (
-      <Kartica>
-        <p className="text-lg font-semibold">Još nema složenih treninga.</p>
-        <p className="mt-1 text-tekst-2">Kad ti trener složi trening za termin, ovdje ćeš vidjeti vježbe, serije i kilažu.</p>
-      </Kartica>
-    );
+  function promijeniTjedan(novi: string) {
+    setOdabraniPon(novi === tekuciPon ? null : novi);
+    setOtvoren(null);
   }
 
-  const kartica = (t: TreningKalendara) => {
-    const jeOtvoren = t.id === prikazan;
+  const kartica = (t: TreningKalendara, jeOtvoren: boolean) => {
     const upisano = t.serije.filter((s) => s.plan_vjezba_id === null).length;
     return (
       <Kartica key={t.id} className="flex flex-col gap-3 p-4">
@@ -133,43 +162,50 @@ export function TreninziUzivo({ klijentId }: { klijentId: string }) {
     );
   };
 
+  let sadrzaj: ReactNode;
+  if (stanje?.kljuc !== kljuc || !raspored) {
+    sadrzaj = <Ucitavanje />;
+  } else if (stanje.greska) {
+    sadrzaj = <Poruka tip="greska">{stanje.greska}</Poruka>;
+  } else {
+    const daniSTerminom = new Set(raspored.termini.filter((x) => !x.otkazan).map((x) => x.datum));
+    // prošli trening s upisanim serijama ostaje vidljiv i ako je termin u međuvremenu promijenjen
+    const vidljivi = stanje.treninzi.filter(
+      (t) => daniSTerminom.has(t.datum) || (t.datum < danas && (t.zavrsen || t.serije.length > 0)),
+    );
+    // u ovom i sljedećem tjednu otvoren je današnji (ili prvi sljedeći) trening, dok klijent ne odabere drugi
+    const prikazan = otvoren ?? (pon >= tekuciPon ? (vidljivi.find((t) => t.datum >= danas)?.id ?? null) : null);
+
+    if (vidljivi.length === 0) {
+      sadrzaj =
+        pon === tekuciPon ? (
+          <Kartica>
+            <p className="text-lg font-semibold">Ovaj tjedan još nema složenih treninga.</p>
+            <p className="mt-1 text-tekst-2">Kad ti trener složi trening za termin, ovdje ćeš vidjeti vježbe, serije i kilažu.</p>
+          </Kartica>
+        ) : (
+          <Poruka>{pon < tekuciPon ? "Taj tjedan nije bilo treninga." : "Treninzi za sljedeći tjedan još nisu složeni."}</Poruka>
+        );
+    } else {
+      sadrzaj = <div className="flex flex-col gap-3">{vidljivi.map((t) => kartica(t, t.id === prikazan))}</div>;
+    }
+  }
+
   return (
     <>
-      {nadolazeci.length === 0 ? (
-        <Poruka>Sljedeći trening još nije složen.</Poruka>
-      ) : (
-        <div className="flex flex-col gap-3">{nadolazeci.map(kartica)}</div>
-      )}
-      {zadnjiProsli && (
-        <>
-          <p className="pt-2 text-sm font-semibold text-tekst-2">Zadnji trening</p>
-          {kartica(zadnjiProsli)}
-        </>
-      )}
+      <div className="flex flex-col gap-2 pt-2">
+        <h2 className="text-lg font-semibold">Treninzi</h2>
+        <TjedanNavigacija pon={pon} tekuciPon={tekuciPon} najraniji={najraniji} onPromjena={promijeniTjedan} />
+      </div>
+      {sadrzaj}
 
       {vjezba && (
-        <Ploca naslov={vjezba.tv.vjezba?.naziv ?? "Vježba"} onZatvori={() => setVjezba(null)}>
-          <div className="flex flex-col gap-4">
-            <VideoVjezbe url={vjezba.tv.vjezba?.youtube_url ?? null} naslov={vjezba.tv.vjezba?.naziv ?? "Video"} />
-            <div className="rounded-2xl bg-povrsina-2 px-4 py-3">
-              <p className="text-sm text-tekst-2">Plan</p>
-              <p className="text-xl font-bold tabular-nums">{opisCilja(vjezba.tv)}</p>
-              {vjezba.tv.napomena && <p className="mt-1 text-sm text-amber-200">{vjezba.tv.napomena}</p>}
-            </div>
-            <PrikazStalneNapomene tekst={napomene.get(vjezba.tv.vjezba_id)} />
-            {serijeVjezbe(vjezba.t, vjezba.tv.vjezba_id).length > 0 && (
-              <div className="flex flex-col gap-1">
-                <p className="text-sm font-semibold">Odrađeno</p>
-                {serijeVjezbe(vjezba.t, vjezba.tv.vjezba_id).map((s) => (
-                  <p key={s.id} className="text-tekst-2 tabular-nums">
-                    {s.redni_broj}. serija: {opisOdradjene(s)}
-                  </p>
-                ))}
-              </div>
-            )}
-            {vjezba.tv.vjezba?.opis && <p className="whitespace-pre-line text-tekst-2">{vjezba.tv.vjezba.opis}</p>}
-          </div>
-        </Ploca>
+        <PregledVjezbe
+          t={vjezba.t}
+          tv={vjezba.tv}
+          stalnaNapomena={napomene.get(vjezba.tv.vjezba_id)}
+          onZatvori={() => setVjezba(null)}
+        />
       )}
     </>
   );
