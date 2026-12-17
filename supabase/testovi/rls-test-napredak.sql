@@ -37,8 +37,8 @@ begin
   get diagnostics n = row_count;
   insert into rez (test, rezultat) values ('klijent NE mijenja tudji profil', case when n = 0 then 'OK' else 'GRESKA' end);
 
-  insert into public.mjerenja (tezina_kg, struk_cm, vrat_cm) values (82, 85, 38) returning id into m_id;
-  insert into public.mjerenja (tezina_kg, struk_cm, vrat_cm) values (81.5, 84, 38)
+  insert into public.mjerenja (tezina_kg, struk_cm, gluteus_cm) values (82, 85, 98) returning id into m_id;
+  insert into public.mjerenja (tezina_kg, struk_cm, gluteus_cm) values (81.5, 84, 97)
     on conflict (klijent_id, datum) do update set tezina_kg = excluded.tezina_kg;
   select count(*) into n from public.mjerenja where id = m_id and tezina_kg = 81.5;
   insert into rez (test, rezultat) values ('klijent unosi i ispravlja mjere (upsert)', case when n = 1 then 'OK' else 'GRESKA' end);

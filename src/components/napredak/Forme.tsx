@@ -2,99 +2,35 @@
 
 import { useState, type FormEvent } from "react";
 import { Ploca } from "@/components/Ploca";
-import { Cip, Gumb, Polje, Poruka } from "@/components/ui";
+import { Gumb, Poruka } from "@/components/ui";
 import { danasZagreb, opisDana } from "@/lib/datum";
 import { prevediGresku } from "@/lib/greske";
 import { parsirajBroj } from "@/lib/makroi";
 import { supabase } from "@/lib/supabase/client";
-import { MJERE, format1, type KljucMjere, type Mjerenje, type OsobniPodaci, type Spol } from "@/lib/tijelo";
+import { MJERE, format1, type KljucMjere, type Mjerenje } from "@/lib/tijelo";
+
+/** Natpis u obrascu (lijeva/desna strana napisane cijelom riječju). */
+const NATPIS: Partial<Record<KljucMjere, string>> = {
+  nadlaktica_l_cm: "Nadlaktica lijeva",
+  nadlaktica_d_cm: "Nadlaktica desna",
+  natkoljenica_l_cm: "Natkoljenica lijeva",
+  natkoljenica_d_cm: "Natkoljenica desna",
+  list_l_cm: "List lijevi",
+  list_d_cm: "List desni",
+};
 
 const UPUTE: Partial<Record<KljucMjere, string>> = {
   tezina_kg: "ujutro, prije doručka",
-  vrat_cm: "ispod grkljana",
   struk_cm: "u visini pupka, opušteno",
-  bokovi_cm: "najširi dio stražnjice",
+  gluteus_cm: "najširi dio stražnjice",
   prsa_cm: "preko bradavica",
-  ruka_cm: "najširi dio nadlaktice",
-  bedro_cm: "najširi dio bedra",
+  nadlaktica_l_cm: "najširi dio nadlaktice",
+  natkoljenica_l_cm: "najširi dio natkoljenice",
+  list_l_cm: "najširi dio lista",
 };
 
-/** Visina, spol i godina rođenja (potrebno za izračune). */
-export function OsobniPodaciForma({
-  klijentId,
-  pocetno,
-  onZatvori,
-  onSpremljeno,
-}: {
-  klijentId: string;
-  pocetno: OsobniPodaci;
-  onZatvori: () => void;
-  onSpremljeno: () => void;
-}) {
-  const [visina, setVisina] = useState(pocetno.visina_cm ? format1(pocetno.visina_cm) : "");
-  const [spol, setSpol] = useState<Spol | null>(pocetno.spol);
-  const [godina, setGodina] = useState(pocetno.godina_rodenja ? String(pocetno.godina_rodenja) : "");
-  const [greska, setGreska] = useState<string | null>(null);
-  const [salje, setSalje] = useState(false);
-
-  async function spremi(e: FormEvent) {
-    e.preventDefault();
-    setGreska(null);
-    const v = visina.trim() ? parsirajBroj(visina) : null;
-    if (visina.trim() && (v === null || v < 100 || v > 250)) return setGreska("Visina mora biti između 100 i 250 cm.");
-    const g = godina.trim() ? Number(godina.trim()) : null;
-    if (godina.trim() && (!Number.isInteger(g) || g! < 1920 || g! > 2020)) {
-      return setGreska("Upiši ispravnu godinu rođenja (npr. 1990).");
-    }
-    setSalje(true);
-    const { error } = await supabase()
-      .from("profili")
-      .update({ visina_cm: v, spol, godina_rodenja: g })
-      .eq("id", klijentId);
-    setSalje(false);
-    if (error) return setGreska(prevediGresku(error.message));
-    onSpremljeno();
-  }
-
-  return (
-    <Ploca naslov="Osobni podaci" onZatvori={onZatvori}>
-      <form onSubmit={spremi} className="flex flex-col gap-5">
-        <p className="-mt-2 text-sm text-tekst-2">Potrebno za BMI, postotak masti i bazalni metabolizam.</p>
-        <Polje
-          id="visina"
-          oznaka="Visina (cm)"
-          inputMode="decimal"
-          placeholder="npr. 178"
-          value={visina}
-          onChange={(e) => setVisina(e.target.value)}
-        />
-        <div className="flex flex-col gap-2">
-          <span className="text-sm font-medium text-tekst-2">Spol</span>
-          <div className="grid grid-cols-2 gap-2">
-            <Cip aktivan={spol === "m"} className="h-12 text-base" onClick={() => setSpol("m")}>
-              Muški
-            </Cip>
-            <Cip aktivan={spol === "z"} className="h-12 text-base" onClick={() => setSpol("z")}>
-              Ženski
-            </Cip>
-          </div>
-        </div>
-        <Polje
-          id="godina"
-          oznaka="Godina rođenja"
-          inputMode="numeric"
-          placeholder="npr. 1992"
-          value={godina}
-          onChange={(e) => setGodina(e.target.value)}
-        />
-        {greska && <Poruka tip="greska">{greska}</Poruka>}
-        <Gumb type="submit" disabled={salje}>
-          {salje ? "Spremam…" : "Spremi"}
-        </Gumb>
-      </form>
-    </Ploca>
-  );
-}
+/** Mjere preko cijele širine; ostale idu po dvije u redu (lijeva i desna jedna do druge). */
+const CIJELI_RED: KljucMjere[] = ["tezina_kg", "prsa_cm"];
 
 /** Unos ili izmjena mjera za jedan dan. */
 export function MjereForma({
@@ -138,7 +74,7 @@ export function MjereForma({
         continue;
       }
       const b = parsirajBroj(t);
-      if (b === null || b <= 0) return setGreska(`${mj.oznaka}: upiši ispravan broj.`);
+      if (b === null || b <= 0) return setGreska(`${NATPIS[mj.kljuc] ?? mj.oznaka}: upiši ispravan broj.`);
       podaci[mj.kljuc] = b;
     }
     if (Object.values(podaci).every((v) => v === null)) return setGreska("Upiši barem jednu mjeru.");
@@ -181,9 +117,9 @@ export function MjereForma({
         <p className="-mt-2 text-sm text-tekst-2">Sve mjere su neobavezne – upiši ono što si izmjerio.</p>
         <div className="grid grid-cols-2 gap-3">
           {MJERE.map((mj) => (
-            <label key={mj.kljuc} className={`flex flex-col gap-1 ${mj.kljuc === "tezina_kg" ? "col-span-2" : ""}`}>
+            <label key={mj.kljuc} className={`flex flex-col gap-1 ${CIJELI_RED.includes(mj.kljuc) ? "col-span-2" : ""}`}>
               <span className="text-sm font-medium text-tekst">
-                {mj.oznaka} <span className="font-normal text-tekst-2">({mj.jedinica})</span>
+                {NATPIS[mj.kljuc] ?? mj.oznaka} <span className="font-normal text-tekst-2">({mj.jedinica})</span>
               </span>
               <input
                 inputMode="decimal"

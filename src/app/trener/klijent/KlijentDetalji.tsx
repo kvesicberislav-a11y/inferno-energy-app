@@ -251,7 +251,13 @@ export function KlijentDetalji() {
               </button>
             ))}
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              href={`/trener/kao-klijent?id=${encodeURIComponent(profil.id)}`}
+              className="inline-flex h-11 items-center justify-center gap-2 rounded-2xl border border-sky-400/40 bg-sky-500/10 px-4 text-base font-semibold text-sky-100 transition active:scale-[0.98]"
+            >
+              Gledaj kao klijent
+            </Link>
             <Izvoz klijentId={profil.id} ime={ime} />
             <NovaLozinka klijentId={profil.id} ime={ime} />
           </div>

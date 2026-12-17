@@ -118,7 +118,7 @@ export function Izvoz({ klijentId, ime }: { klijentId: string; ime: string }) {
             {radi === "PDF" ? "Izrađujem PDF…" : "PDF izvještaj o napretku"}
           </Gumb>
           <p className="-mt-1 text-xs text-tekst-2">
-            Pregled za klijenta: mjere i promjene, BMI i % masti, prehrana prema cilju, treninzi, najbolje serije i
+            Pregled za klijenta: težina i mjere s promjenama, prehrana prema cilju, treninzi, najbolje serije i
             napredak svake vježbe, s grafovima.
           </p>
           <Gumb varijanta="sporedni" onClick={() => izvezi("Excel")} disabled={radi !== null || (odabrane && pracene.ids.size === 0)}>

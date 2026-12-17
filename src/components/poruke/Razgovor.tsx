@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useSamoPregled } from "@/components/SamoPregled";
 import { Kartica, Poruka as Obavijest, Ucitavanje } from "@/components/ui";
 import { datumZagreb, vrijemeZagreb } from "@/lib/datum";
 import {
@@ -30,6 +31,8 @@ export function Razgovor({ klijentId, jaSamTrener }: { klijentId: string; jaSamT
   const [greska, setGreska] = useState<string | null>(null);
   const dno = useRef<HTMLDivElement>(null);
   const polje = useRef<HTMLTextAreaElement>(null);
+  // trener gleda kao klijent: ništa se ne šalje i ne označava pročitanim
+  const samoPregled = useSamoPregled();
 
   // Učitaj razgovor, a nove poruke primaj odmah (bez osvježavanja stranice)
   useEffect(() => {
@@ -59,7 +62,7 @@ export function Razgovor({ klijentId, jaSamTrener }: { klijentId: string; jaSamT
     const naVidljivost = () => {
       if (document.visibilityState !== "visible") return;
       void ucitaj();
-      void oznaciProcitano(klijentId);
+      if (!samoPregled) void oznaciProcitano(klijentId);
     };
     document.addEventListener("visibilitychange", naVidljivost);
     return () => {
@@ -67,15 +70,15 @@ export function Razgovor({ klijentId, jaSamTrener }: { klijentId: string; jaSamT
       void sb.removeChannel(kanal);
       document.removeEventListener("visibilitychange", naVidljivost);
     };
-  }, [klijentId]);
+  }, [klijentId, samoPregled]);
 
   const poruke = stanje?.klijentId === klijentId ? stanje.poruke : null;
   const neprocitanih = poruke?.filter((p) => p.odTrenera !== jaSamTrener && !p.procitano).length ?? 0;
 
   // Otvoren razgovor = pročitane poruke
   useEffect(() => {
-    if (neprocitanih > 0 && document.visibilityState === "visible") void oznaciProcitano(klijentId);
-  }, [neprocitanih, klijentId]);
+    if (!samoPregled && neprocitanih > 0 && document.visibilityState === "visible") void oznaciProcitano(klijentId);
+  }, [neprocitanih, klijentId, samoPregled]);
 
   // Uvijek prikaži najnoviju poruku
   const broj = poruke?.length ?? 0;
@@ -158,6 +161,9 @@ export function Razgovor({ klijentId, jaSamTrener }: { klijentId: string; jaSamT
 
       <div ref={dno} />
 
+      {samoPregled ? (
+        <p className="text-center text-sm text-tekst-2">Samo pregled – odavde se poruke ne šalju.</p>
+      ) : (
       <form
         onSubmit={posalji}
         className="sticky bottom-0 -mx-4 mt-auto flex flex-col gap-2 border-t border-rub bg-pozadina/95 px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] backdrop-blur"
@@ -195,6 +201,7 @@ export function Razgovor({ klijentId, jaSamTrener }: { klijentId: string; jaSamT
           </button>
         </div>
       </form>
+      )}
     </>
   );
 }

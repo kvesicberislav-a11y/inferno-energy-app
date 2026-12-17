@@ -230,11 +230,47 @@ export async function dnevnoOdrzavanje(
   return izvjestaj;
 }
 
+// Podsjetnik u 20:00 (po Zagrebu): popis klijenata i razloga daje baza (dnevni_podsjetnici, SQL 36).
+type RazlogPodsjetnika = "trening" | "obroci" | "tezina" | "mjere";
+
+const OPIS_RAZLOGA: Record<RazlogPodsjetnika, { tekst: string; url: string }> = {
+  trening: { tekst: "današnji trening", url: "/klijent/trening" },
+  obroci: { tekst: "današnji obroci", url: "/klijent" },
+  tezina: { tekst: "težina", url: "/klijent/napredak" },
+  mjere: { tekst: "mjere", url: "/klijent/napredak" },
+};
+
+/** "a", "a i b", "a, b i c" */
+function nabroji(dijelovi: string[]) {
+  return dijelovi.length <= 1 ? dijelovi.join("") : `${dijelovi.slice(0, -1).join(", ")} i ${dijelovi.at(-1)}`;
+}
+
+/** Tekst obavijesti za klijenta prema razlozima (redom: trening, obroci, težina, mjere). */
+export function obavijestPodsjetnika(razlozi: RazlogPodsjetnika[]) {
+  if (razlozi.length === 1 && razlozi[0] === "trening") {
+    return {
+      title: "💪 Današnji trening",
+      body: "Današnji trening još nije upisan. Kad ga odradiš, upiši serije u aplikaciji.",
+      url: "/klijent/trening",
+      tag: "podsjetnik-trening",
+    };
+  }
+  return {
+    title: "📝 Podsjetnik",
+    body: `Još nije upisano: ${nabroji(razlozi.map((r) => OPIS_RAZLOGA[r].tekst))}. Upiši u aplikaciji.`,
+    url: OPIS_RAZLOGA[razlozi[0]].url,
+    tag: "podsjetnik-unos",
+  };
+}
+
+// besplatni Workers: najviše 50 vanjskih poziva po pokretanju (1 ide na bazu)
+const NAJVISE_OBAVIJESTI = 45;
+
 /**
- * Podsjetnik u 20:00 (po Zagrebu): online klijentima koji danas imaju složen trening,
- * a još nisu upisali nijednu seriju, stiže obavijest na mobitel. Popis daje baza (online_podsjetnici).
+ * Večernji podsjetnik (20:00 po Zagrebu): jedna obavijest po klijentu za sve što nije upisano –
+ * današnji online trening, današnji obroci (uz cilj kalorija), težina (7 dana), mjere (14 dana).
  */
-export async function podsjetnikOnline(
+export async function dnevniPodsjetnici(
   env: OkruzenjeOdrzavanja,
 ): Promise<{ vrijeme: string; klijenata: number; poslano: number; greska?: string }> {
   const vrijeme = new Date().toISOString();
@@ -242,7 +278,7 @@ export async function podsjetnikOnline(
   const kljuc = env.SUPABASE_SECRET_KEY;
   if (!kljuc) return { vrijeme, klijenata: 0, poslano: 0, greska: "Poslužitelju nedostaje ključ baze." };
   try {
-    const r = await fetch(`${url}/rest/v1/rpc/online_podsjetnici`, {
+    const r = await fetch(`${url}/rest/v1/rpc/dnevni_podsjetnici`, {
       method: "POST",
       headers: {
         apikey: kljuc,
@@ -253,22 +289,21 @@ export async function podsjetnikOnline(
       body: "{}",
     });
     if (!r.ok) throw new Error(`status ${r.status}`);
-    const popis = (await r.json()) as { klijent_id: string; uredjaji: Uredjaj[] | null }[];
+    const popis = (await r.json()) as { klijent_id: string; razlozi: RazlogPodsjetnika[]; uredjaji: Uredjaj[] | null }[];
     if (popis.length === 0) return { vrijeme, klijenata: 0, poslano: 0 };
     const vapid = await posiljatelj(env.VAPID_PRIVATE_JWK, ADRESA_APLIKACIJE);
     if (!vapid) return { vrijeme, klijenata: popis.length, poslano: 0, greska: "Nema ključa za obavijesti." };
     let poslano = 0;
-    for (const k of popis.slice(0, 200)) {
-      const statusi = await Promise.all(
-        (k.uredjaji ?? []).slice(0, 5).map((u) =>
-          posaljiPush(vapid, u, {
-            title: "💪 Današnji trening",
-            body: "Današnji trening još nije upisan. Kad ga odradiš, upiši serije u aplikaciji.",
-            url: "/klijent/trening",
-            tag: "podsjetnik-trening",
-          }).catch(() => 0),
-        ),
-      );
+    let pokusaja = 0;
+    for (const k of popis) {
+      const razlozi = (k.razlozi ?? []).filter((x): x is RazlogPodsjetnika => x in OPIS_RAZLOGA);
+      if (razlozi.length === 0) continue;
+      // najnoviji uređaji prvi; stane li manje od svih, šalje se na koliko stane
+      const uredjaji = (k.uredjaji ?? []).slice(0, Math.min(5, NAJVISE_OBAVIJESTI - pokusaja));
+      if (uredjaji.length === 0) break;
+      pokusaja += uredjaji.length;
+      const poruka = obavijestPodsjetnika(razlozi);
+      const statusi = await Promise.all(uredjaji.map((u) => posaljiPush(vapid, u, poruka).catch(() => 0)));
       poslano += statusi.filter((st) => st >= 200 && st < 300).length;
     }
     return { vrijeme, klijenata: popis.length, poslano };

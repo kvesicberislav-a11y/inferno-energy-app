@@ -3,7 +3,7 @@ import { brojDana, danasZagreb, dodajDane } from "@/lib/datum";
 import { ciljZaDan, uCilj, uObrok, type Cilj, type Obrok } from "@/lib/makroi";
 import { prviDatumKlijenta } from "@/lib/prviDatum";
 import { supabase } from "@/lib/supabase/client";
-import { uMjerenje, uOsobnePodatke, type Mjerenje, type OsobniPodaci } from "@/lib/tijelo";
+import { uMjerenje, type Mjerenje } from "@/lib/tijelo";
 import { jePlaniranTrening, uDodjeluZaPridrzavanje } from "@/lib/treninzi";
 
 export type SerijaIzvoza = {
@@ -28,7 +28,7 @@ export type DanPrehrane = {
 };
 
 export type PodaciIzvoza = {
-  klijent: { ime: string; email: string; nacin: string; kreirano: string } & OsobniPodaci;
+  klijent: { ime: string; email: string; nacin: string; kreirano: string };
   od: string; // prvi dan razdoblja
   doDana: string; // zadnji dan (danas)
   sveVrijeme: boolean;
@@ -78,7 +78,7 @@ export async function dohvatiPodatkeIzvoza(
 
   const { data: profil, error: gp } = await sb
     .from("profili")
-    .select("ime, email, nacin, kreirano, visina_cm, spol, godina_rodenja")
+    .select("ime, email, nacin, kreirano")
     .eq("id", klijentId)
     .maybeSingle();
   if (gp || !profil) throw new Error(gp?.message ?? "Klijent nije pronađen.");
@@ -180,7 +180,6 @@ export async function dohvatiPodatkeIzvoza(
       email: String(profil.email ?? ""),
       nacin: profil.nacin === "online" ? "Online" : "Uživo",
       kreirano: String(profil.kreirano),
-      ...uOsobnePodatke(profil),
     },
     od,
     doDana,

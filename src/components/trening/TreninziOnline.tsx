@@ -3,6 +3,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { UpisSerija } from "@/components/raspored/UpisSerija";
 import { useRaspored } from "@/components/raspored/useRaspored";
+import { useSamoPregled } from "@/components/SamoPregled";
 import { PrikazStalneNapomene } from "@/components/trening/StalnaNapomena";
 import { TjedanNavigacija, useNajranijiTrening } from "@/components/trening/TjedanNavigacija";
 import { PregledVjezbe } from "@/components/trening/TreninziUzivo";
@@ -40,6 +41,9 @@ export function TreninziOnline({ klijentId }: { klijentId: string }) {
   const pon = odabraniPon ?? tekuciPon;
   const ned = dodajDane(pon, 6);
   const buduci = pon > tekuciPon;
+  // trener gleda kao klijent: plan i upisano samo za pregled
+  const samoPregled = useSamoPregled();
+  const bezUpisa = buduci || samoPregled;
   const kljuc = `${klijentId}|${pon}`;
   const [stanje, setStanje] = useState<Stanje | null>(null);
   const [verzija, setVerzija] = useState(0);
@@ -97,7 +101,11 @@ export function TreninziOnline({ klijentId }: { klijentId: string }) {
       <h2 className="text-lg font-semibold">Treninzi</h2>
       <TjedanNavigacija pon={pon} tekuciPon={tekuciPon} najraniji={najraniji} onPromjena={promijeniTjedan} />
       <p className="text-center text-sm text-tekst-2">
-        {buduci ? "Plan za pregled – serije upisuješ kad dođe taj tjedan" : "Dodirni vježbu i upiši odrađene serije"}
+        {samoPregled
+          ? "Samo pregled – dodirni vježbu za plan i upisano"
+          : buduci
+            ? "Plan za pregled – serije upisuješ kad dođe taj tjedan"
+            : "Dodirni vježbu i upiši odrađene serije"}
       </p>
     </div>
   );
@@ -175,7 +183,7 @@ export function TreninziOnline({ klijentId }: { klijentId: string }) {
                         <button
                           key={tv.id}
                           type="button"
-                          onClick={() => (buduci ? setPregled({ t, tv }) : setUpis({ treningId: t.id, tv }))}
+                          onClick={() => (bezUpisa ? setPregled({ t, tv }) : setUpis({ treningId: t.id, tv }))}
                           className={`flex w-full items-center gap-3 rounded-2xl border bg-povrsina-2 p-3 text-left active:scale-[0.99] ${
                             gotovo ? "border-emerald-500/40" : "border-rub"
                           }`}
@@ -207,7 +215,9 @@ export function TreninziOnline({ klijentId }: { klijentId: string }) {
                   </section>
                 ),
               )}
-              {buduci ? null : t.zavrsen ? (
+              {bezUpisa ? (
+                t.zavrsen && samoPregled ? <Poruka tip="uspjeh">Trening je završen. 💪</Poruka> : null
+              ) : t.zavrsen ? (
                 <div className="flex flex-col gap-2">
                   <Poruka tip="uspjeh">Trening je završen. 💪</Poruka>
                   <button
@@ -244,7 +254,7 @@ export function TreninziOnline({ klijentId }: { klijentId: string }) {
       sadrzaj = (
         <>
           <div className="flex flex-col gap-3">{dani.map(kartica)}</div>
-          {pon === tekuciPon && (
+          {pon === tekuciPon && !samoPregled && (
             <p className="text-center text-xs text-tekst-2">
               Treniraš neki drugi dan? Slobodno upiši serije u bilo koji trening ovog tjedna.
             </p>

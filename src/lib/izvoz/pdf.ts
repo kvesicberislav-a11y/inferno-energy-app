@@ -2,17 +2,7 @@
 import type { Content, TableCell, TDocumentDefinitions } from "pdfmake/interfaces";
 import { danMjesec, dodajDane, ponedjeljak, puniDatum } from "@/lib/datum";
 import { formatG, formatKcal, formatKg } from "@/lib/makroi";
-import {
-  MJERE,
-  bazalniMetabolizam,
-  dob,
-  format1,
-  izracunajBmi,
-  kategorijaBmi,
-  postotakMasti,
-  zadnjeVrijednosti,
-  type Mjerenje,
-} from "@/lib/tijelo";
+import { MJERE, format1, zadnjeVrijednosti, type Mjerenje } from "@/lib/tijelo";
 import { volumenSerije } from "@/lib/treninzi";
 import { napredakPoVjezbama, nazivMjeseca, opisNajteze, type DanVjezbe, type NapredakVjezbe } from "./napredak";
 import { ucitajPdfMake } from "./pdfMake";
@@ -41,32 +31,12 @@ export async function napraviPdf(p: PodaciIzvoza): Promise<Blob> {
 
   const { klijent } = p;
   const cilj = p.ciljevi[0] ?? null;
-  const godine = dob(klijent.godina_rodenja, p.doDana);
 
   // ---------- Tijelo: početak razdoblja vs sada ----------
   const imaPrije = p.svaMjerenja.some((m) => m.datum <= p.od);
   const pocetniDatum = imaPrije ? p.od : (p.mjerenja[0]?.datum ?? null);
   const pocetak = pocetniDatum ? stanjeDo(p.svaMjerenja, pocetniDatum) : null;
   const sada = stanjeDo(p.svaMjerenja, p.doDana);
-
-  const izvedeno = (z: ReturnType<typeof zadnjeVrijednosti> | null) => {
-    if (!z) return { bmi: null, masti: null, nemasna: null };
-    const kg = z.tezina_kg?.vrijednost ?? null;
-    const masti = postotakMasti(
-      klijent.spol,
-      klijent.visina_cm,
-      z.vrat_cm?.vrijednost ?? null,
-      z.struk_cm?.vrijednost ?? null,
-      z.bokovi_cm?.vrijednost ?? null,
-    );
-    return {
-      bmi: izracunajBmi(kg, klijent.visina_cm),
-      masti,
-      nemasna: masti !== null && kg !== null ? kg * (1 - masti / 100) : null,
-    };
-  };
-  const izP = izvedeno(pocetak);
-  const izS = izvedeno(sada);
 
   const redTijela = (oznaka: string, a: number | null, b: number | null, jedinica: string): TableCell[] => [
     oznaka,
@@ -85,17 +55,11 @@ export async function napraviPdf(p: PodaciIzvoza): Promise<Blob> {
     ...MJERE.filter((m) => sada[m.kljuc] !== null).map((m) =>
       redTijela(m.oznaka, pocetak?.[m.kljuc]?.vrijednost ?? null, sada[m.kljuc]?.vrijednost ?? null, m.jedinica),
     ),
-    ...(izS.bmi !== null ? [redTijela("BMI", izP.bmi, izS.bmi, "")] : []),
-    ...(izS.masti !== null ? [redTijela("Tjelesna mast", izP.masti, izS.masti, "%")] : []),
-    ...(izS.nemasna !== null ? [redTijela("Nemasna masa", izP.nemasna, izS.nemasna, "kg")] : []),
   ];
 
   const tezine = p.mjerenja
     .filter((m) => m.tezina_kg !== null)
     .map((m) => ({ oznaka: danMjesec(m.datum), v: m.tezina_kg! }));
-
-  const kgSada = sada.tezina_kg?.vrijednost ?? null;
-  const bmr = bazalniMetabolizam(klijent.spol, kgSada, klijent.visina_cm, godine);
 
   // ---------- Prehrana ----------
   const pr = p.pridrzavanje;
@@ -273,29 +237,17 @@ export async function napraviPdf(p: PodaciIzvoza): Promise<Blob> {
     },
     { canvas: [{ type: "line", x1: 0, y1: 6, x2: 515, y2: 6, lineWidth: 1, lineColor: "#e4e4e7" }] },
 
-    naslov("Osobni podaci"),
+    naslov("Podaci"),
     {
       layout: "noBorders",
       table: {
         widths: [110, "*", 110, "*"],
         body: [
           [
-            { text: "Visina", color: SIVA },
-            klijent.visina_cm ? `${format1(klijent.visina_cm)} cm` : "—",
             { text: "Način rada", color: SIVA },
             klijent.nacin,
-          ],
-          [
-            { text: "Spol", color: SIVA },
-            klijent.spol === "m" ? "muški" : klijent.spol === "z" ? "ženski" : "—",
             { text: "Plan treninga", color: SIVA },
             p.plan ?? "—",
-          ],
-          [
-            { text: "Dob", color: SIVA },
-            godine !== null ? `${godine} god.` : "—",
-            { text: "Bazalni metabolizam", color: SIVA },
-            bmr !== null ? `${formatKcal(bmr)} kcal` : "—",
           ],
           [
             { text: "Dnevni cilj", color: SIVA },
@@ -321,15 +273,6 @@ export async function napraviPdf(p: PodaciIzvoza): Promise<Blob> {
           table: { headerRows: 1, widths: ["*", "auto", "auto", "auto"], body: tijeloRedovi },
         }
       : { text: "Nema unesenih mjera.", color: SIVA },
-    ...(izS.bmi !== null
-      ? [{ text: `BMI kategorija: ${kategorijaBmi(izS.bmi).oznaka}`, color: SIVA, fontSize: 9, margin: [0, 4, 0, 0] } as Content]
-      : []),
-    {
-      text: "Izračuni (BMI, % masti po formuli američke mornarice, bazalni metabolizam) su procjene za praćenje napretka, a ne medicinska dijagnoza.",
-      fontSize: 7.5,
-      color: SIVA,
-      margin: [0, 2, 0, 0],
-    },
     ...(tezine.length >= 2
       ? [
           { text: "Težina kroz vrijeme (kg)", bold: true, margin: [0, 12, 0, 4] } as Content,

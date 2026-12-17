@@ -1,13 +1,6 @@
 // Excel (.xlsx) izvoz podataka klijenta – generira se u pregledniku.
 import { formatDatum, puniDatum } from "@/lib/datum";
-import {
-  MJERE,
-  dob,
-  izracunajBmi,
-  postotakMasti,
-  zadnjeVrijednosti,
-  type Mjerenje,
-} from "@/lib/tijelo";
+import { MJERE, zadnjeVrijednosti } from "@/lib/tijelo";
 import { volumenSerije } from "@/lib/treninzi";
 import { napredakPoVjezbama, nazivMjeseca } from "./napredak";
 import type { PodaciIzvoza } from "./podaci";
@@ -32,29 +25,12 @@ function broj(n: number | null | undefined, decimala = 1): number | null {
   return Math.round(n * f) / f;
 }
 
-function izracuniMjerenja(m: Mjerenje, sva: Mjerenje[], p: PodaciIzvoza) {
-  // za BMI i % masti koristimo zadnje poznate vrijednosti do tog dana
-  const z = zadnjeVrijednosti(sva.filter((x) => x.datum <= m.datum));
-  const tezina = z.tezina_kg?.vrijednost ?? null;
-  return {
-    bmi: izracunajBmi(tezina, p.klijent.visina_cm),
-    masti: postotakMasti(
-      p.klijent.spol,
-      p.klijent.visina_cm,
-      z.vrat_cm?.vrijednost ?? null,
-      z.struk_cm?.vrijednost ?? null,
-      z.bokovi_cm?.vrijednost ?? null,
-    ),
-  };
-}
-
 export async function napraviExcel(p: PodaciIzvoza): Promise<Blob> {
   const { default: writeExcelFile } = await import("write-excel-file/browser");
 
   const cilj = p.ciljevi[0] ?? null;
   const zadnje = zadnjeVrijednosti(p.svaMjerenja);
   const tezina = zadnje.tezina_kg?.vrijednost ?? null;
-  const godine = dob(p.klijent.godina_rodenja, p.doDana);
 
   // 1) Sažetak
   const sazetak: Redak[] = [
@@ -64,9 +40,6 @@ export async function napraviExcel(p: PodaciIzvoza): Promise<Blob> {
     ["E-mail", p.klijent.email],
     ["Način rada", p.klijent.nacin],
     ["Klijent od", formatDatum(p.klijent.kreirano)],
-    ["Visina (cm)", broj(p.klijent.visina_cm)],
-    ["Spol", p.klijent.spol === "m" ? "muški" : p.klijent.spol === "z" ? "ženski" : null],
-    ["Dob", godine],
     ["Plan treninga", p.plan ?? "—"],
     [null, null],
     ["Razdoblje", `${puniDatum(p.od)} – ${puniDatum(p.doDana)}${p.sveVrijeme ? " (cijelo vrijeme)" : ""}`],
@@ -80,19 +53,9 @@ export async function napraviExcel(p: PodaciIzvoza): Promise<Blob> {
     [null, null],
     [{ value: "Trenutno stanje", fontWeight: "bold" }, null],
     ["Težina (kg)", broj(tezina)],
-    ["BMI", broj(izracunajBmi(tezina, p.klijent.visina_cm))],
-    [
-      "Tjelesna mast (%)",
-      broj(
-        postotakMasti(
-          p.klijent.spol,
-          p.klijent.visina_cm,
-          zadnje.vrat_cm?.vrijednost ?? null,
-          zadnje.struk_cm?.vrijednost ?? null,
-          zadnje.bokovi_cm?.vrijednost ?? null,
-        ),
-      ),
-    ],
+    ...MJERE.filter((m) => m.kljuc !== "tezina_kg" && zadnje[m.kljuc] !== null).map(
+      (m): Redak => [`${m.oznaka} (${m.jedinica})`, broj(zadnje[m.kljuc]?.vrijednost)],
+    ),
     [null, null],
     [{ value: "Pridržavanje u razdoblju", fontWeight: "bold" }, null],
     ["Dana s unosom prehrane", `${p.pridrzavanje.danaSPrehranom} od ${p.pridrzavanje.danaURazdoblju}`],
@@ -123,11 +86,8 @@ export async function napraviExcel(p: PodaciIzvoza): Promise<Blob> {
 
   // 4) Mjerenja
   const mjerenja: Redak[] = [
-    naslovi("Datum", ...MJERE.map((m) => `${m.oznaka} (${m.jedinica})`), "BMI", "Mast (%)"),
-    ...p.mjerenja.map((m) => {
-      const iz = izracuniMjerenja(m, p.svaMjerenja, p);
-      return [datum(m.datum), ...MJERE.map((mj) => broj(m[mj.kljuc])), broj(iz.bmi), broj(iz.masti)];
-    }),
+    naslovi("Datum", ...MJERE.map((m) => `${m.oznaka} (${m.jedinica})`)),
+    ...p.mjerenja.map((m) => [datum(m.datum), ...MJERE.map((mj) => broj(m[mj.kljuc]))]),
   ];
 
   // 5) Treninzi (jedna serija = jedan red)
@@ -198,7 +158,7 @@ export async function napraviExcel(p: PodaciIzvoza): Promise<Blob> {
       list("Sažetak", sazetak, sir(26, 40)),
       list("Prehrana po danima", prehrana, sir(12, 9, 12, 9, 10, 10, 8, 8, 8)),
       list("Obroci", obroci, sir(12, 28, 12, 9, 10, 8)),
-      list("Mjerenja", mjerenja, sir(12, 12, 10, 10, 11, 10, 10, 10, 8, 9)),
+      list("Mjerenja", mjerenja, sir(12, 12, 11, 13, 10, 17, 17, 19, 19, 11, 11)),
       list("Treninzi", treninzi, sir(12, 18, 9, 28, 8, 12, 8, 13, 12, 16)),
       list("Napredak po vježbi", napredakRedovi, sir(48, 12, 12, 11, 10, 12, 14)),
       list("Napredak po mjesecima", poMjesecima, sir(48, 16, 12, 11, 16, 9)),

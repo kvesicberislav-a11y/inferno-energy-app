@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Gumb, Kartica, Poruka, Ucitavanje } from "@/components/ui";
 import { danasZagreb, puniDatum } from "@/lib/datum";
 import { MJERE, format1, type Mjerenje } from "@/lib/tijelo";
-import { MjereForma, OsobniPodaciForma } from "./Forme";
+import { MjereForma } from "./Forme";
 import { GrafoviNapretka } from "./GrafoviNapretka";
 import { SazetakTijela } from "./SazetakTijela";
 import { SlikeNapretka } from "./SlikeNapretka";
@@ -12,11 +12,10 @@ import { useTijelo } from "./useTijelo";
 
 /**
  * Napredak klijenta: stanje tijela, mjere, grafovi, pridržavanje i slike.
- * Klijent sve unosi; trener vidi isto i smije ispraviti osobne podatke.
+ * Klijent sve unosi; trener vidi isto.
  */
 export function NapredakPrikaz({ klijentId, jeKlijent }: { klijentId: string; jeKlijent: boolean }) {
   const { stanje, osvjezi } = useTijelo(klijentId);
-  const [osobniOtvoreno, setOsobniOtvoreno] = useState(false);
   const [mjere, setMjere] = useState<{ datum: string } | null>(null);
   const [svaMjerenja, setSvaMjerenja] = useState(false);
 
@@ -28,7 +27,7 @@ export function NapredakPrikaz({ klijentId, jeKlijent }: { klijentId: string; je
 
   return (
     <div className="flex flex-col gap-4">
-      <SazetakTijela osobni={stanje.osobni} mjerenja={stanje.mjerenja} onOsobni={() => setOsobniOtvoreno(true)} />
+      <SazetakTijela mjerenja={stanje.mjerenja} />
 
       {jeKlijent && <Gumb onClick={() => setMjere({ datum: danasZagreb() })}>+ Unesi mjere</Gumb>}
 
@@ -55,18 +54,6 @@ export function NapredakPrikaz({ klijentId, jeKlijent }: { klijentId: string; je
           </button>
         )}
       </Kartica>
-
-      {osobniOtvoreno && (
-        <OsobniPodaciForma
-          klijentId={klijentId}
-          pocetno={stanje.osobni}
-          onZatvori={() => setOsobniOtvoreno(false)}
-          onSpremljeno={() => {
-            setOsobniOtvoreno(false);
-            osvjezi();
-          }}
-        />
-      )}
 
       {mjere && (
         <MjereForma

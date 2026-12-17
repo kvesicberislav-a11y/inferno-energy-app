@@ -1,11 +1,12 @@
 // Ulaz za Cloudflare Worker:
 // - sve stranice i API rute → Next.js aplikacija (OpenNext, .open-next/worker.js nastaje pri buildu)
 // - svaki dan (cron u wrangler.jsonc) → dnevno održavanje: provjera baze, sigurnosna kopija, upozorenja
-// - svaki dan u 20:00 po Zagrebu → podsjetnik online klijentima koji nisu upisali današnji trening
+// - svaki dan u 20:00 po Zagrebu → podsjetnik klijentima koji nisu upisali današnji (online) trening,
+//   današnje obroke, težinu (7 dana) ili mjere (14 dana)
 // - POST /__odrzavanje s tajnim ključem (ODRZAVANJE_KLJUC) → ručno pokretanje istog posla
-//   (?podsjetnik=1 → samo podsjetnik online klijentima)
+//   (?podsjetnik=1 → samo večernji podsjetnik)
 import { default as aplikacija } from "./.open-next/worker.js";
-import { dnevnoOdrzavanje, podsjetnikOnline } from "./src/odrzavanje/odrzavanje.ts";
+import { dnevnoOdrzavanje, dnevniPodsjetnici } from "./src/odrzavanje/odrzavanje.ts";
 
 export { DOQueueHandler, DOShardedTagCache, BucketCachePurge } from "./.open-next/worker.js";
 
@@ -67,7 +68,7 @@ const worker = {
         return new Response("Not Found", { status: 404 });
       }
       if (url.searchParams.get("podsjetnik") === "1") {
-        return Response.json(await podsjetnikOnline(env), { headers: { "Cache-Control": "no-store" } });
+        return Response.json(await dnevniPodsjetnici(env), { headers: { "Cache-Control": "no-store" } });
       }
       const izvjestaj = await dnevnoOdrzavanje(env, {
         kopija: url.searchParams.get("kopija") !== "0",
@@ -80,7 +81,7 @@ const worker = {
 
   async scheduled(dogadaj, env, ctx) {
     if (dogadaj.cron === CRON_PODSJETNIK) {
-      if (satZagreb(dogadaj.scheduledTime) === 20) ctx.waitUntil(podsjetnikOnline(env));
+      if (satZagreb(dogadaj.scheduledTime) === 20) ctx.waitUntil(dnevniPodsjetnici(env));
       return;
     }
     ctx.waitUntil(dnevnoOdrzavanje(env, { kopija: true, obavijest: true }));

@@ -4,6 +4,7 @@ import type {
   ReactNode,
   TextareaHTMLAttributes,
 } from "react";
+import { PoljeLozinke } from "./PoljeLozinke";
 
 type VarijantaGumba = "glavni" | "sporedni" | "opasni";
 
@@ -37,6 +38,8 @@ export function Polje({
   id,
   ...props
 }: InputHTMLAttributes<HTMLInputElement> & { oznaka: string; id: string }) {
+  // lozinka: polje s gumbom „oko” za prikaz upisanog
+  if (props.type === "password") return <PoljeLozinke oznaka={oznaka} id={id} {...props} />;
   return (
     <label htmlFor={id} className="block">
       <span className="mb-2 block text-sm font-medium text-tekst-2">{oznaka}</span>
