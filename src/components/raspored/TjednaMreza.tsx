@@ -6,6 +6,7 @@ import { bojaKlijenta } from "@/lib/boje";
 import { kljucTreninga, kratkeSkupine } from "@/lib/kalendar";
 import { jeOnline, jePomaknut, type Termin } from "@/lib/raspored";
 import { DANI_KRATKO } from "@/lib/treninzi";
+import { usePovlacenjePrstom } from "./usePovlacenjePrstom";
 
 const VISINA_SATA = 48; // px
 const PRVI_SAT = 7;
@@ -69,6 +70,8 @@ export function TjednaMreza({
   siroko = false,
   visinaMreze,
   onPremjesti,
+  prstom = false,
+  onPovlacenje,
   odabrana = [],
   onOdaberi,
   odabraniTermini = [],
@@ -89,8 +92,12 @@ export function TjednaMreza({
   siroko?: boolean;
   /** puni zaslon: visina mreže u px (sati se rastegnu da stane cijeli dan) */
   visinaMreze?: number;
-  /** računalo: termin se povuče mišem na drugo mjesto (ili na drugi termin = zamjena) */
+  /** termin se povuče na drugo mjesto (ili na drugi termin = zamjena) */
   onPremjesti?: (t: Termin, cilj: CiljPremjestanja) => void;
+  /** mobitel: povlači se prstom (drži pa povuci), inače mišem */
+  prstom?: boolean;
+  /** mobitel: termin se upravo vuče (poruke se tada sklone da ne smetaju) */
+  onPovlacenje?: (vuce: boolean) => void;
   /** računalo: polja odabrana Ctrl + klikom (više termina odjednom) */
   odabrana?: { datum: string; vrijeme: string }[];
   onOdaberi?: (datum: string, vrijeme: string) => void;
@@ -119,7 +126,7 @@ export function TjednaMreza({
   const sadaPx = ((h * 60 + m - prviSat * 60) / 60) * visinaSata;
   const stupciMreze = siroko ? "grid-cols-[2.5rem_repeat(7,minmax(0,1fr))]" : "grid-cols-[1.75rem_repeat(7,minmax(0,1fr))]";
 
-  // povlačenje termina (samo kad je onPremjesti zadan – na računalu)
+  // povlačenje termina (samo kad je onPremjesti zadan)
   const [vuceni, setVuceni] = useState<Termin | null>(null);
   const [cilj, setCilj] = useState<Cilj | null>(null);
   const odmakY = useRef(0); // gdje je termin uhvaćen (px od vrha termina)
@@ -152,7 +159,11 @@ export function TjednaMreza({
     const c = ciljIz(e, datum);
     setVuceni(null);
     setCilj(null);
-    if (!t || !onPremjesti) return;
+    if (t) premjesti(t, c);
+  }
+
+  function premjesti(t: Termin, c: Cilj) {
+    if (!onPremjesti) return;
     if ("kljuc" in c) {
       const drugi = termini.find((x) => x.kljuc === c.kljuc);
       if (drugi) onPremjesti(t, { zamjena: drugi });
@@ -162,10 +173,78 @@ export function TjednaMreza({
     if (c.datum !== t.datum || vrijeme !== t.vrijeme) onPremjesti(t, { datum: c.datum, vrijeme });
   }
 
+  // ---------- povlačenje prstom (mobitel) ----------
+  const okvir = useRef<HTMLDivElement>(null);
+  const uzPrst = useRef<HTMLDivElement>(null); // natpis iznad prsta: kamo termin ide
+  const ciljPrsta = useRef<Cilj | null>(null);
+
+  /** Mjesto ispod prsta; null = izvan kalendara (termin ostaje gdje je). */
+  function ciljPod(kljuc: string, x: number, y: number, odmak: number): Cilj | null {
+    const t = termini.find((p) => p.kljuc === kljuc);
+    const pod = document.elementFromPoint(x, y);
+    if (!t || !pod || !okvir.current?.contains(pod)) return null;
+    const drugi = pod.closest("[data-termin]")?.getAttribute("data-termin");
+    if (drugi && drugi !== kljuc && termini.some((p) => p.kljuc === drugi && !p.otkazan)) return { kljuc: drugi };
+    const stupci = [...okvir.current.querySelectorAll<HTMLElement>("[data-dan]")];
+    const stupac = stupci.filter((s) => s.getBoundingClientRect().left <= x).pop() ?? stupci[0];
+    const vrh = stupac?.getBoundingClientRect().top;
+    if (vrh === undefined || y < vrh) return null;
+    const min = Math.round((prviSat * 60 + ((y - vrh - odmak) / visinaSata) * 60) / 15) * 15;
+    return { datum: stupac.dataset.dan!, min: Math.max(prviSat * 60, Math.min(zadnjiSat * 60 - t.trajanje, min)) };
+  }
+
+  const spusti = () => {
+    ciljPrsta.current = null;
+    setVuceni(null);
+    setCilj(null);
+    onPovlacenje?.(false);
+  };
+
+  usePovlacenjePrstom(okvir, prstom && Boolean(onPremjesti), {
+    digni: (kljuc) => {
+      setVuceni(termini.find((t) => t.kljuc === kljuc) ?? null);
+      onPovlacenje?.(true);
+    },
+    pomak: (kljuc, x, y, odmak) => {
+      if (uzPrst.current) {
+        const px = Math.max(76, Math.min(window.innerWidth - 76, x));
+        uzPrst.current.style.transform = `translate(${px}px, ${Math.max(8, y - 92)}px) translateX(-50%)`;
+      }
+      const c = ciljPod(kljuc, x, y, odmak);
+      if (c === ciljPrsta.current || (c && isti(ciljPrsta.current, c))) return;
+      ciljPrsta.current = c;
+      setCilj(c);
+    },
+    pusti: (kljuc) => {
+      const t = termini.find((p) => p.kljuc === kljuc);
+      const c = ciljPrsta.current;
+      spusti();
+      if (t && c) premjesti(t, c);
+    },
+    odustani: spusti,
+  });
+
+  const drugiTermin = cilj && "kljuc" in cilj ? termini.find((t) => t.kljuc === cilj.kljuc) : undefined;
+  const natpisPrsta = !cilj
+    ? "Ostaje gdje je"
+    : "min" in cilj
+      ? `${DANI_KRATKO[dani.indexOf(cilj.datum)]} ${uVrijeme(cilj.min)}`
+      : `⇄ ${(imena[drugiTermin?.klijentId ?? ""] ?? "Klijent").split(" ")[0]}`;
+
   return (
-    <div className="-mx-2 select-none">
-      {/* dani */}
-      <div className={`grid ${stupciMreze} gap-px pb-1`}>
+    <div ref={okvir} className={`-mx-2 select-none ${prstom ? "[-webkit-touch-callout:none]" : ""}`}>
+      {prstom && (
+        <div
+          ref={uzPrst}
+          aria-hidden="true"
+          className={`pointer-events-none fixed top-0 left-0 z-[60] rounded-xl border border-white/70 bg-black/90 px-3 py-1.5 text-center leading-tight whitespace-nowrap text-white shadow-xl ${vuceni ? "" : "invisible"}`}
+        >
+          <span className="block text-xs text-zinc-300">{vuceni ? (imena[vuceni.klijentId] ?? "Klijent") : ""}</span>
+          <span className="block text-lg font-bold tabular-nums">{natpisPrsta}</span>
+        </div>
+      )}
+      {/* dani (mobitel u punom zaslonu: ostaju na vrhu dok se sati listaju) */}
+      <div className={`grid ${stupciMreze} gap-px pb-1 ${prstom && visinaMreze ? "sticky top-0 z-[35] bg-pozadina" : ""}`}>
         <span />
         {dani.map((d, i) => (
           <div
@@ -266,6 +345,7 @@ export function TjednaMreza({
         {dani.map((d) => (
           <div
             key={d}
+            data-dan={d}
             className={`relative overflow-hidden rounded-md ${d === danas ? "bg-vatra/5" : "bg-povrsina"}`}
             style={{ height: visina }}
             onDragOver={
@@ -353,7 +433,8 @@ export function TjednaMreza({
                   key={t.kljuc}
                   type="button"
                   data-termin={t.kljuc}
-                  draggable={Boolean(onPremjesti) && !t.otkazan}
+                  data-povlaci={prstom && onPremjesti && !t.otkazan ? "" : undefined}
+                  draggable={Boolean(onPremjesti) && !prstom && !t.otkazan}
                   onDragStart={(e) => {
                     odmakY.current = e.clientY - e.currentTarget.getBoundingClientRect().top;
                     e.dataTransfer.effectAllowed = "move";

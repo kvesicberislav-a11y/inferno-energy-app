@@ -24,17 +24,19 @@ import { MISICNE_SKUPINE, uSkupinu } from "@/lib/treninzi";
 
 type Oznake = Record<string, { skupine: string[]; zavrsen: boolean; nijeDosao: boolean; upisano: number }>;
 
+/** prozor širok kao na računalu (isti prag kao Tailwind lg) */
 const RACUNALO = "(min-width: 1024px)";
+/** mobitel okrenut vodoravno (ili tablet): u punom zaslonu stanu puna imena i skupine */
+const SIROK_ZASLON = "(min-width: 640px)";
 
-/** Je li prozor širok kao na računalu (isti prag kao Tailwind lg). */
-function useRacunalo() {
+function useSirina(upit: string) {
   return useSyncExternalStore(
     (javi) => {
-      const m = window.matchMedia(RACUNALO);
+      const m = window.matchMedia(upit);
       m.addEventListener("change", javi);
       return () => m.removeEventListener("change", javi);
     },
-    () => window.matchMedia(RACUNALO).matches,
+    () => window.matchMedia(upit).matches,
     () => false,
   );
 }
@@ -123,8 +125,9 @@ function TjedniRaspored() {
   const [pdf, setPdf] = useState<{ pon: string; blob: Blob; ime: string } | null>(null);
   const [pdfRadi, setPdfRadi] = useState(false);
   const [greskaPdf, setGreskaPdf] = useState<string | null>(null);
-  // povlačenje termina (računalo): zadnja promjena se može poništiti
+  // povlačenje termina: zadnja promjena se može poništiti
   const [premjesta, setPremjesta] = useState(false);
+  const [povlaci, setPovlaci] = useState(false); // mobitel: termin je na prstu
   const [ponisti, setPonisti] = useState<{ opis: string; vrati: () => Promise<Rezultat[]> } | null>(null);
 
   useEffect(() => {
@@ -134,7 +137,8 @@ function TjedniRaspored() {
   }, [ponisti]);
   const [brise, setBrise] = useState(false);
   const [greskaBrisanja, setGreskaBrisanja] = useState<string | null>(null);
-  const racunalo = useRacunalo();
+  const racunalo = useSirina(RACUNALO);
+  const sirokZaslon = useSirina(SIROK_ZASLON);
   // puni zaslon: samo raspored (bez zaglavlja i izbornika), preko cijelog ekrana
   const [puni, setPuni] = useState(false);
   // puni zaslon: visina slobodnog prostora za kalendar (prati promjenu veličine prozora)
@@ -239,6 +243,11 @@ function TjedniRaspored() {
   async function ukljuciPuniZaslon() {
     setPuni(true);
     await document.documentElement.requestFullscreen?.().catch(() => undefined);
+    if (racunalo || !document.fullscreenElement) return;
+    // mobitel (Android): aplikacija je inače uvijek uspravna, a u punom zaslonu se smije okrenuti.
+    // Izlaskom iz punog zaslona to prestaje. iPhone se okreće sam (ako okretanje nije zaključano).
+    const smjer = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> };
+    await smjer.lock?.("any").catch(() => undefined);
   }
 
   async function iskljuciPuniZaslon() {
@@ -560,6 +569,15 @@ function TjedniRaspored() {
     </>
   );
 
+  // puni zaslon: sati se rastegnu da cijeli dan stane u slobodni prostor (bez reda s danima; mobitel i bez trake „Online”)
+  const slobodno = visinaPodrucja - (racunalo || !imaOnline ? 56 : 100);
+  const visinaMreze =
+    puni && visinaPodrucja > 0
+      ? racunalo || !sirokZaslon
+        ? slobodno
+        : Math.max(slobodno, 16 * 48) // okrenut mobitel je nizak: sati se listaju, ali ime i skupine stanu u termin
+      : undefined;
+
   const mreza = raspored && (
     <TjednaMreza
       pon={pon}
@@ -569,10 +587,11 @@ function TjedniRaspored() {
       oznake={oznake}
       boje={raspored.boje}
       istaknut={imaFiltar ? istaknut : undefined}
-      siroko={racunalo || puni}
-      onPremjesti={(racunalo || puni) && !premjesta ? naPremjesti : undefined}
-      // puni zaslon: sati se rastegnu da cijeli dan stane u slobodni prostor (bez reda s danima)
-      visinaMreze={puni && visinaPodrucja > 0 ? visinaPodrucja - 56 : undefined}
+      siroko={racunalo || (puni && sirokZaslon)}
+      onPremjesti={premjesta ? undefined : naPremjesti}
+      prstom={!racunalo}
+      onPovlacenje={setPovlaci}
+      visinaMreze={visinaMreze}
       onTermin={setTrening}
       onPrazno={(datum, vrijeme) => setNovi([{ datum, vrijeme }])}
       onPraznoOnline={imaOnline ? (datum) => setNoviOnline([{ datum, vrijeme: BEZ_SATA }]) : undefined}
@@ -695,11 +714,55 @@ function TjedniRaspored() {
   );
 
   // ---------- PUNI ZASLON: jedan red kontrola na vrhu, kalendar preko cijelog ostatka ----------
+  // mobitel: samo tjedan, novi termin i izlaz – sve ostalo je u običnom prikazu
+  const vrhMobitel = (
+    <div className="flex items-center gap-1.5">
+      {strelica(-1, true)}
+      <div className="flex min-w-0 flex-1 flex-col items-center leading-tight">
+        <span className="font-bold whitespace-nowrap">{tjedan}. tjedan</span>
+        <span className="text-xs whitespace-nowrap text-tekst-2">
+          {danMjesec(pon)} – {danMjesec(ned)}
+        </span>
+      </div>
+      {strelica(1, true)}
+      {!ovajTjedan && kucica(true)}
+      <button
+        type="button"
+        aria-label="Novi termin"
+        onClick={() => setNovi([{ datum: pon > danas ? pon : danas, vrijeme: "18:00" }])}
+        className="flex h-10 min-w-10 shrink-0 items-center justify-center rounded-2xl bg-linear-to-r from-vatra to-vatra-2 px-3 text-lg font-bold text-white active:scale-95"
+      >
+        +<span className="hidden text-base min-[420px]:inline">&nbsp;Termin</span>
+      </button>
+      <button
+        type="button"
+        aria-label="Izađi iz punog zaslona"
+        onClick={iskljuciPuniZaslon}
+        className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-rub bg-povrsina text-lg text-tekst-2 active:scale-95"
+      >
+        ✕
+      </button>
+    </div>
+  );
+
   if (puni) {
     return (
       <>
-        <div className="fixed inset-0 z-40 flex flex-col gap-2 bg-pozadina px-3 pt-2 pb-1">
-          <div className="flex flex-wrap items-center gap-2">
+        <div
+          className={`fixed inset-0 z-40 flex flex-col bg-pozadina ${
+            racunalo
+              ? "gap-2 px-3 pt-2 pb-1"
+              : "gap-1 pt-[max(0.5rem,env(safe-area-inset-top))] pr-[max(0.5rem,env(safe-area-inset-right))] pb-[max(0.25rem,env(safe-area-inset-bottom))] pl-[max(0.5rem,env(safe-area-inset-left))]"
+          }`}
+        >
+          {!racunalo && vrhMobitel}
+          {!racunalo && imaFiltar && (
+            <div className="flex items-center justify-between text-xs text-tekst-2">
+              <span>Uključen je filter: ostali termini su zatamnjeni.</span>
+              {prikaziSve}
+            </div>
+          )}
+          <div className={racunalo ? "flex flex-wrap items-center gap-2" : "hidden"}>
             {strelica(-1, true)}
             <div className="flex flex-col px-1 leading-tight">
               <span className="font-bold whitespace-nowrap">
@@ -725,14 +788,14 @@ function TjedniRaspored() {
               </Gumb>
             </div>
           </div>
-          {brojeviSkupina}
+          {racunalo && brojeviSkupina}
           {raspored?.greska && <Poruka tip="greska">{raspored.greska}</Poruka>}
-          <div ref={podrucje} className="min-h-0 flex-1 overflow-y-auto px-2">
+          <div ref={podrucje} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-2">
             {mreza || <Ucitavanje />}
           </div>
         </div>
         {/* poruke iskaču na dnu, iznad kalendara */}
-        <div className="pointer-events-none fixed inset-x-0 bottom-4 z-[45] flex justify-center px-3">
+        <div className={`pointer-events-none fixed inset-x-0 bottom-4 z-[45] flex justify-center px-3 ${povlaci ? "invisible" : ""}`}>
           <div className="pointer-events-auto flex w-full max-w-xl flex-col gap-2 rounded-2xl bg-pozadina/90 shadow-lg">
             {trakaOdabira}
             {poruke}
@@ -805,6 +868,9 @@ function TjedniRaspored() {
           <div className="grid grid-cols-2 gap-2 lg:mx-auto lg:w-full lg:max-w-xl">
             {gumbKopirajRaspored}
             {gumbKopirajPlanove}
+            <Gumb varijanta="sporedni" malen className="col-span-2 lg:hidden" onClick={ukljuciPuniZaslon}>
+              ⛶ Puni zaslon
+            </Gumb>
           </div>
           {mreza}
           <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-tekst-2">
@@ -817,6 +883,12 @@ function TjedniRaspored() {
             <span>✗ nije došao</span>
             {(imaOnline || raspored.termini.some(jeOnline)) && (
               <span>Online: trening bez sata, serije upisuje klijent (◐ upisuje, ✓ završio). Dodirni + u traci za novi.</span>
+            )}
+            {!racunalo && (
+              <span>
+                Drži prst na terminu dok se ne odlijepi pa ga povuci: na prazno mjesto = premjesti, na drugi termin = zamijene
+                mjesta. Pusti ga izvan kalendara i ostaje gdje je.
+              </span>
             )}
             {racunalo && (
               <span>
