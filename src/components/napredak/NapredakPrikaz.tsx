@@ -12,9 +12,18 @@ import { useTijelo } from "./useTijelo";
 
 /**
  * Napredak klijenta: stanje tijela, mjere, grafovi, pridržavanje i slike.
- * Klijent sve unosi; trener vidi isto.
+ * Klijent sve unosi; trener vidi isto i još graf volumena.
  */
-export function NapredakPrikaz({ klijentId, jeKlijent }: { klijentId: string; jeKlijent: boolean }) {
+export function NapredakPrikaz({
+  klijentId,
+  jeKlijent,
+  saVolumenom = false,
+}: {
+  klijentId: string;
+  jeKlijent: boolean;
+  /** graf „Volumen treninga po tjednu” – samo na trenerovoj stranici klijenta (klijent ga ne vidi) */
+  saVolumenom?: boolean;
+}) {
   const { stanje, osvjezi } = useTijelo(klijentId);
   const [mjere, setMjere] = useState<{ datum: string } | null>(null);
   const [svaMjerenja, setSvaMjerenja] = useState(false);
@@ -31,7 +40,12 @@ export function NapredakPrikaz({ klijentId, jeKlijent }: { klijentId: string; je
 
       {jeKlijent && <Gumb onClick={() => setMjere({ datum: danasZagreb() })}>+ Unesi mjere</Gumb>}
 
-      <GrafoviNapretka klijentId={klijentId} mjerenja={stanje.mjerenja} kreirano={stanje.kreirano} />
+      <GrafoviNapretka
+        klijentId={klijentId}
+        mjerenja={stanje.mjerenja}
+        kreirano={stanje.kreirano}
+        saVolumenom={saVolumenom}
+      />
 
       <SlikeNapretka klijentId={klijentId} jeKlijent={jeKlijent} />
 

@@ -42,10 +42,12 @@ export function GrafoviNapretka({
   klijentId,
   mjerenja,
   kreirano,
+  saVolumenom,
 }: {
   klijentId: string;
   mjerenja: Mjerenje[];
   kreirano: string;
+  saVolumenom: boolean;
 }) {
   const danas = danasZagreb();
   const [dana, setDana] = useState<number | null>(30);
@@ -124,7 +126,7 @@ export function GrafoviNapretka({
         <div className={`flex flex-col gap-3 transition-opacity ${osvjezava ? "opacity-50" : ""}`}>
           {statistika.greska && <Poruka tip="greska">{statistika.greska}</Poruka>}
           <GrafPrehrane statistika={statistika} od={od} danas={danas} tjedno={tjedno} makro={makro} setMakro={setMakro} />
-          <GrafVolumena statistika={statistika} od={od} danas={danas} />
+          {saVolumenom && <GrafVolumena statistika={statistika} od={od} danas={danas} />}
           <NapredakVjezbi klijentId={klijentId} od={od} danas={danas} />
           <Pridrzavanje statistika={statistika} od={od} danas={danas} pocetakPodataka={pocetakPodataka} />
         </div>

@@ -311,7 +311,7 @@ export function KlijentDetalji() {
           <Prehrana key={verzijaCilja} klijentId={profil.id} mozeUredivati={false} />
         </>
       )}
-      {kartica === "napredak" && <NapredakPrikaz klijentId={profil.id} jeKlijent={false} />}
+      {kartica === "napredak" && <NapredakPrikaz klijentId={profil.id} jeKlijent={false} saVolumenom />}
       {kartica === "biljeske" && <Biljeske klijentId={profil.id} />}
 
       {!profil.arhivirano && (
