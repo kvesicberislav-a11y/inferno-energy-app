@@ -71,6 +71,7 @@ export function KopirajTrening({
       p_iz: iz.datum,
       p_u: datum,
       p_zamijeni: zamijeni,
+      p_odradjeno: true,
     });
     setRadi(false);
     if (error) return setGreska(prevediGresku(error.message));
@@ -81,7 +82,7 @@ export function KopirajTrening({
   return (
     <Ploca naslov="Kopiraj plan" onZatvori={onZatvori}>
       <div className="flex flex-col gap-3">
-        <p className="text-sm text-tekst-2">Odaberi trening ove osobe s kojeg kopiraš plan (skupine, vježbe, serije i kilažu).</p>
+        <p className="text-sm text-tekst-2">Odaberi trening ove osobe s kojeg kopiraš plan (skupine, vježbe i serije). Kilaže su one koje je osoba tada digla, a ako nisu upisane, ostaju iz plana.</p>
         {greska && <Poruka tip="greska">{greska}</Poruka>}
         {izvori === null ? (
           <Ucitavanje />

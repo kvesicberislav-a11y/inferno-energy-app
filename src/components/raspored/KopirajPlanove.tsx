@@ -60,6 +60,7 @@ export function KopirajPlanove({
           p_iz: dodajDane(t.datum, -7 * unazad),
           p_u: t.datum,
           p_zamijeni: false,
+          p_odradjeno: true,
         }),
       ),
     );
@@ -116,7 +117,7 @@ export function KopirajPlanove({
         <p className="text-sm text-tekst-2">
           {ciljevi.length === 0
             ? "Svi termini ovog tjedna već imaju plan."
-            : `Plan se kopira u ${ciljevi.length} ${ciljevi.length === 1 ? "termin" : "termina"} bez plana, s istog dana u odabranom tjednu. Termini koji već imaju plan se ne diraju.`}
+            : `Plan se kopira u ${ciljevi.length} ${ciljevi.length === 1 ? "termin" : "termina"} bez plana, s istog dana u odabranom tjednu. Termini koji već imaju plan se ne diraju. Kilaže su one koje su klijenti tada digli, a ako nisu upisane, ostaju iz plana.`}
         </p>
         {greska && <Poruka tip="greska">{greska}</Poruka>}
         <Gumb onClick={kopiraj} disabled={radi || ciljevi.length === 0}>
