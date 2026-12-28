@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import { KopirajPlanove } from "@/components/raspored/KopirajPlanove";
 import { KopirajRaspored } from "@/components/raspored/KopirajRaspored";
 import { NoviTermin, type MjestoTermina } from "@/components/raspored/NoviTermin";
+import { PitanjeZamjene } from "@/components/raspored/PitanjeZamjene";
 import { TerminRadnje } from "@/components/raspored/TerminRadnje";
 import { premjestiTermin, vratiTermin, type Rezultat } from "@/components/raspored/premjestanje";
 import { TjednaMreza, type CiljPremjestanja } from "@/components/raspored/TjednaMreza";
@@ -128,6 +129,8 @@ function TjedniRaspored() {
   // povlačenje termina: zadnja promjena se može poništiti
   const [premjesta, setPremjesta] = useState(false);
   const [povlaci, setPovlaci] = useState(false); // mobitel: termin je na prstu
+  // mobitel: termin je pušten na drugog klijenta – pita se „Zajedno / Zamijeni / Odustani”
+  const [pitanje, setPitanje] = useState<{ termin: Termin; drugi: Termin } | null>(null);
   const [ponisti, setPonisti] = useState<{ opis: string; vrati: () => Promise<Rezultat[]> } | null>(null);
 
   useEffect(() => {
@@ -165,6 +168,17 @@ function TjedniRaspored() {
     const t = setTimeout(() => setObavijest(null), 8_000);
     return () => clearTimeout(t);
   }, [puni, obavijest]);
+
+  // mobitel, običan prikaz: poruke nakon povlačenja (i „Poništi”) su na dnu ekrana, jer je vrh stranice izvan pogleda
+  const [plutaju, setPlutaju] = useState(false);
+  useEffect(() => {
+    if (!plutaju || premjesta || ponisti) return;
+    const t = setTimeout(() => {
+      setPlutaju(false);
+      setObavijest(null);
+    }, 8_000);
+    return () => clearTimeout(t);
+  }, [plutaju, premjesta, ponisti]);
 
   const imaOdabir = odabir.length > 0 || zaBrisanje.length > 0;
   useEffect(() => {
@@ -306,8 +320,20 @@ function TjedniRaspored() {
     setVerzijaOznaka((v) => v + 1);
   }
 
-  /** Termin povučen mišem: na prazno mjesto = premjesti, na drugi termin = zamjena mjesta. */
-  async function naPremjesti(t: Termin, cilj: CiljPremjestanja) {
+  /** Termin povučen prstom: kad se pusti na drugog klijenta, prvo se pita (na mobitelu nema tipke Ctrl). */
+  function naPustiPrstom(t: Termin, cilj: CiljPremjestanja) {
+    if (!("zamjena" in cilj) || cilj.zamjena.klijentId === t.klijentId) return void naPremjesti(t, cilj);
+    const drugi = cilj.zamjena;
+    if (drugi.datum === t.datum && drugi.vrijeme === t.vrijeme) return; // već su zajedno
+    setPitanje({ termin: t, drugi });
+  }
+
+  /**
+   * Povučen termin: na prazno mjesto = premjesti, na drugi termin = zamjena mjesta.
+   * `uz` = klijent uz kojeg se stavlja (isti termin), samo za poruku.
+   */
+  async function naPremjesti(t: Termin, cilj: CiljPremjestanja, uz?: Termin) {
+    setPlutaju(!racunalo);
     const ime = (k: string) => (raspored?.imena[k] ?? "Klijent").split(" ")[0];
     setObavijest(null);
     setGreskaBrisanja(null);
@@ -331,7 +357,9 @@ function TjedniRaspored() {
       vrati = async () => [await vratiTermin(t, b.datum), await vratiTermin(b, t.datum)];
     } else {
       rez = [await premjestiTermin(t, cilj.datum, cilj.vrijeme)];
-      opis = `${ime(t.klijentId)}: termin je premješten na ${opisTermina(cilj)}.`;
+      opis = uz
+        ? `${ime(t.klijentId)} i ${ime(uz.klijentId)} su u istom terminu: ${opisTermina(cilj)}.`
+        : `${ime(t.klijentId)}: termin je premješten na ${opisTermina(cilj)}.`;
       vrati = async () => [await vratiTermin(t, cilj.datum)];
     }
     setPremjesta(false);
@@ -345,6 +373,7 @@ function TjedniRaspored() {
   async function ponistiPremjestanje() {
     if (!ponisti) return;
     const p = ponisti;
+    setPlutaju(!racunalo);
     setPonisti(null);
     setPremjesta(true);
     const rez = await p.vrati();
@@ -588,7 +617,7 @@ function TjedniRaspored() {
       boje={raspored.boje}
       istaknut={imaFiltar ? istaknut : undefined}
       siroko={racunalo || (puni && sirokZaslon)}
-      onPremjesti={premjesta ? undefined : naPremjesti}
+      onPremjesti={premjesta ? undefined : racunalo ? naPremjesti : naPustiPrstom}
       prstom={!racunalo}
       onPovlacenje={setPovlaci}
       visinaMreze={visinaMreze}
@@ -658,6 +687,23 @@ function TjedniRaspored() {
             setTrening(null);
           }}
           onZatvori={() => setTrening(null)}
+        />
+      )}
+      {pitanje && raspored && (
+        <PitanjeZamjene
+          termin={pitanje.termin}
+          drugi={pitanje.drugi}
+          ime={(raspored.imena[pitanje.termin.klijentId] ?? "Klijent").split(" ")[0]}
+          imeDrugog={(raspored.imena[pitanje.drugi.klijentId] ?? "Klijent").split(" ")[0]}
+          onZajedno={() => {
+            setPitanje(null);
+            void naPremjesti(pitanje.termin, { datum: pitanje.drugi.datum, vrijeme: pitanje.drugi.vrijeme }, pitanje.drugi);
+          }}
+          onZamijeni={() => {
+            setPitanje(null);
+            void naPremjesti(pitanje.termin, { zamjena: pitanje.drugi });
+          }}
+          onOdustani={() => setPitanje(null)}
         />
       )}
       {uIstiTermin && (
@@ -745,6 +791,17 @@ function TjedniRaspored() {
     </div>
   );
 
+  // poruke iskaču na dnu, iznad kalendara (dok je termin na prstu, sklone se)
+  const porukeNaDnu = (
+    <div className={`pointer-events-none fixed inset-x-0 bottom-4 z-[45] flex justify-center px-3 ${povlaci ? "invisible" : ""}`}>
+      <div className="pointer-events-auto flex w-full max-w-xl flex-col gap-2 rounded-2xl bg-pozadina/90 shadow-lg">
+        {trakaOdabira}
+        {poruke}
+        {greskaBrisanja && <Poruka tip="greska">{greskaBrisanja}</Poruka>}
+      </div>
+    </div>
+  );
+
   if (puni) {
     return (
       <>
@@ -794,14 +851,7 @@ function TjedniRaspored() {
             {mreza || <Ucitavanje />}
           </div>
         </div>
-        {/* poruke iskaču na dnu, iznad kalendara */}
-        <div className={`pointer-events-none fixed inset-x-0 bottom-4 z-[45] flex justify-center px-3 ${povlaci ? "invisible" : ""}`}>
-          <div className="pointer-events-auto flex w-full max-w-xl flex-col gap-2 rounded-2xl bg-pozadina/90 shadow-lg">
-            {trakaOdabira}
-            {poruke}
-            {greskaBrisanja && <Poruka tip="greska">{greskaBrisanja}</Poruka>}
-          </div>
-        </div>
+        {porukeNaDnu}
         {prozori}
       </>
     );
@@ -851,9 +901,11 @@ function TjedniRaspored() {
         {brojeviSkupina}
       </div>
 
-      {(obavijest || greskaPdf || ponisti || pdf?.pon === pon) && (
-        <div className="flex w-full flex-col gap-2 lg:mx-auto lg:max-w-xl">{poruke}</div>
-      )}
+      {plutaju && !racunalo
+        ? porukeNaDnu
+        : (obavijest || greskaPdf || ponisti || pdf?.pon === pon) && (
+            <div className="flex w-full flex-col gap-2 lg:mx-auto lg:max-w-xl">{poruke}</div>
+          )}
 
       {!raspored ? (
         <Ucitavanje />
@@ -886,8 +938,8 @@ function TjedniRaspored() {
             )}
             {!racunalo && (
               <span>
-                Drži prst na terminu dok se ne odlijepi pa ga povuci: na prazno mjesto = premjesti, na drugi termin = zamijene
-                mjesta. Pusti ga izvan kalendara i ostaje gdje je.
+                Drži prst na terminu dok se ne odlijepi pa ga povuci: na prazno mjesto = premjesti, na drugog klijenta =
+                biraš hoće li biti zajedno ili se zamijeniti. Pusti ga izvan kalendara i ostaje gdje je.
               </span>
             )}
             {racunalo && (
@@ -903,7 +955,7 @@ function TjedniRaspored() {
               <div className="pointer-events-auto w-full max-w-xl">{trakaOdabira}</div>
             </div>
           )}
-          {greskaBrisanja && <Poruka tip="greska">{greskaBrisanja}</Poruka>}
+          {greskaBrisanja && (racunalo || !plutaju) && <Poruka tip="greska">{greskaBrisanja}</Poruka>}
           {raspored.termini.some((t) => !klijentFiltar || t.klijentId === klijentFiltar) && (
             <Gumb varijanta="opasni" onClick={obrisiTjedan} disabled={brise}>
               {brise

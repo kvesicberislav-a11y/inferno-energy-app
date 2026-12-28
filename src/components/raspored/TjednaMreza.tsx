@@ -17,7 +17,7 @@ function uVrijeme(min: number) {
   return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 }
 
-/** Kamo je termin ispušten: na mjesto (dan + minute) ili na drugi termin (zamjena). */
+/** Kamo je termin ispušten: na mjesto (dan + minute) ili na drugi termin (računalo: zamjena, mobitel: pitanje). */
 type Cilj = { datum: string; min: number } | { kljuc: string };
 export type CiljPremjestanja = { datum: string; vrijeme: string } | { zamjena: Termin };
 
@@ -229,7 +229,7 @@ export function TjednaMreza({
     ? "Ostaje gdje je"
     : "min" in cilj
       ? `${DANI_KRATKO[dani.indexOf(cilj.datum)]} ${uVrijeme(cilj.min)}`
-      : `⇄ ${(imena[drugiTermin?.klijentId ?? ""] ?? "Klijent").split(" ")[0]}`;
+      : `→ ${(imena[drugiTermin?.klijentId ?? ""] ?? "Klijent").split(" ")[0]}`;
 
   return (
     <div ref={okvir} className={`-mx-2 select-none ${prstom ? "[-webkit-touch-callout:none]" : ""}`}>
