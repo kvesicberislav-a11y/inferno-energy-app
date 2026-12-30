@@ -38,6 +38,8 @@ export type TreningKalendara = {
   zavrsen: boolean;
   /** trener je označio da klijent nije došao (ne ulazi u statistiku) */
   nijeDosao: boolean;
+  /** trener je otključao trening: klijent uživo ga radi sam i sam upisuje serije */
+  samostalno: boolean;
   vjezbe: TreningVjezba[];
   serije: Serija[];
 };
@@ -56,6 +58,7 @@ export function uTreningKalendara(r: Red): TreningKalendara {
     skupine: Array.isArray(r.skupine) ? (r.skupine as unknown[]).map(uSkupinu) : [],
     zavrsen: Boolean(r.zavrsen),
     nijeDosao: Boolean(r.nije_dosao),
+    samostalno: r.samostalno === true,
     vjezbe: ((r.vjezbe as Red[] | undefined) ?? [])
       .map((v) => ({
         id: String(v.id),

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { DodajVjezbe } from "@/app/trener/plan/DodajVjezbe";
 import { PlanVjezbaForma, type PodaciPlanVjezbe } from "@/app/trener/plan/PlanVjezbaForma";
 import { SkupineForma } from "@/app/trener/plan/SkupineForma";
+import { Lokot } from "@/components/Lokot";
 import { Ploca } from "@/components/Ploca";
 import { StalnaNapomena } from "@/components/trening/StalnaNapomena";
 import { kratkoMaxIliPolazno, useBazneIKilaze } from "@/components/trening/useBazneIKilaze";
@@ -21,9 +22,10 @@ import {
   type TreningKalendara,
   type TreningVjezba,
 } from "@/lib/kalendar";
-import { jeOnline, opisTermina, type Termin } from "@/lib/raspored";
+import { bezSata, jeOnline, opisTermina, type Termin } from "@/lib/raspored";
 import { supabase } from "@/lib/supabase/client";
 import { opisCilja, opisOdradjenih, poSkupinama, sazmiSerije, type Vjezba } from "@/lib/treninzi";
+import { PitanjeLokota } from "./PitanjeLokota";
 import { KopirajTrening } from "./KopirajTrening";
 import { UpisSerija } from "./UpisSerija";
 
@@ -34,23 +36,30 @@ type Stanje = { kljuc: string; trening: TreningKalendara | null; greska: string 
  * „Plan”: mišićne skupine → vježbe s najboljim rezultatom klijenta → serije × ponavljanja × kg.
  * „Trening”: trener upisuje što je klijent stvarno odradio.
  * Online trening (dan bez sata): plan isto, a „Ostvareno” pokazuje što je klijent sam upisao uz plan.
+ * Lokot (klijent uživo): zaključan trening upisuje trener, otključan klijent sam. Trener ga na kraju zaključa.
  */
 export function TreningTermina({
   termin,
   ime,
+  lokot = false,
   onPromjena,
   onTermin,
   onOsoba,
+  onMakni,
   onZatvori,
 }: {
   termin: Termin;
   ime: string;
+  /** klijent uživo s računom: trening mu se može otključati */
+  lokot?: boolean;
   /** nešto je promijenjeno – kalendar osvježi oznake */
   onPromjena: () => void;
   /** otvori radnje termina (pomakni / obriši) */
   onTermin: () => void;
   /** dodaj još jednog klijenta u isti termin (isti dan, vrijeme i trajanje) */
   onOsoba: () => void;
+  /** klijent radi sam: makni ga iz satnice (trening ostaje taj dan, bez sata) */
+  onMakni: () => void;
   onZatvori: () => void;
 }) {
   const klijentId = termin.klijentId;
@@ -60,10 +69,8 @@ export function TreningTermina({
   const [stanje, setStanje] = useState<Stanje | null>(null);
   const [verzija, setVerzija] = useState(0);
   const { bazne, podaci, kilaze, osvjezi: osvjeziKilaze } = useBazneIKilaze(klijentId);
-  // online: dok trener ne odabere, „Ostvareno” ako je klijent već nešto upisao, inače „Plan”
-  const [odabraniNacin, setNacin] = useState<"plan" | "trening" | null>(
-    online ? null : datum === danasZagreb() ? "trening" : "plan",
-  );
+  // dok trener ne odabere: današnji trening otvara upis; kad upisuje klijent, „Ostvareno” čim nešto upiše
+  const [odabraniNacin, setNacin] = useState<"plan" | "trening" | null>(null);
   const [skupineOtvorene, setSkupineOtvorene] = useState(false);
   const [dodavanje, setDodavanje] = useState<string | null>(null);
   const [forma, setForma] = useState<TreningVjezba | null>(null);
@@ -268,9 +275,23 @@ export function TreningTermina({
     );
   }
 
+  const [pitanjeLokota, setPitanjeLokota] = useState(false);
+
+  /** U bazi: zaključavanje s upisanim serijama = trening je odrađen; bez upisa se samo vraća treneru. */
+  async function promijeniLokot(otkljucaj: boolean) {
+    if (!trening) return null;
+    return izvrsi(sb.rpc("postavi_lokot", { p_trening: trening.id, p_otkljucan: otkljucaj }));
+  }
+
+  const samostalno = Boolean(trening?.samostalno);
+  const otkljucan = samostalno && !trening?.zavrsen;
+  const klijentUpisuje = online || samostalno;
+  const mozeOtkljucati = Boolean(trening?.vjezbe.length);
   const imaPlan = Boolean(trening && (trening.skupine.length || trening.vjezbe.length));
   const upisanih = trening?.serije.filter((s) => s.plan_vjezba_id === null).length ?? 0;
-  const nacin = odabraniNacin ?? (upisanih > 0 ? "trening" : "plan");
+  const nacin =
+    odabraniNacin ??
+    (klijentUpisuje && upisanih > 0 ? "trening" : online ? "plan" : datum === danasZagreb() ? "trening" : "plan");
   const imeKratko = ime.split(" ")[0];
 
   return (
@@ -280,13 +301,17 @@ export function TreningTermina({
           <div className="min-w-0">
             <p className={`font-semibold ${termin.otkazan ? "text-tekst-2 line-through" : ""}`}>{opisTermina(termin)}</p>
             <p className="text-sm text-tekst-2">
-              {online ? "Online · serije upisuje klijent" : `${termin.trajanje} min`}
+              {online
+                ? "Online · serije upisuje klijent"
+                : bezSata(termin)
+                  ? `Bez sata (bio u ${termin.vrijemePrije})`
+                  : `${termin.trajanje} min`}
               {termin.otkazan ? " · otkazan" : ""}
               {trening?.skupine.length ? ` · ${nazivTreninga(trening)}` : ""}
             </p>
           </div>
           <div className="flex shrink-0 gap-2">
-            {!online && (
+            {!bezSata(termin) && (
               <Gumb varijanta="sporedni" malen onClick={onOsoba}>
                 + Osoba
               </Gumb>
@@ -297,11 +322,48 @@ export function TreningTermina({
           </div>
         </div>
 
+        {(lokot || samostalno) && stanje?.kljuc === kljuc && !trening?.nijeDosao && (samostalno || !trening?.zavrsen) && (
+          <div
+            className={`flex items-center gap-3 rounded-2xl border p-3 transition ${
+              otkljucan ? "border-vatra/60 bg-vatra/10" : "border-rub bg-povrsina-2"
+            }`}
+          >
+            <span
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+                otkljucan ? "bg-linear-to-br from-vatra to-vatra-2 text-white" : "bg-povrsina text-tekst-2"
+              }`}
+            >
+              <Lokot otvoren={otkljucan} className="h-6 w-6" />
+            </span>
+            <span className="min-w-0 flex-1 leading-snug">
+              <span className="block font-semibold">{otkljucan ? "Otključano" : "Zaključano"}</span>
+              <span className="block text-sm text-tekst-2">
+                {otkljucan
+                  ? `Upisuje ${imeKratko}`
+                  : samostalno
+                    ? `Upis: ${imeKratko}`
+                    : mozeOtkljucati
+                      ? "Upisuje trener"
+                      : "Prvo složi plan"}
+              </span>
+            </span>
+            <Gumb
+              varijanta="sporedni"
+              malen
+              // prvo otključavanje termina u satnici: ostaje li klijent u terminu ili se termin oslobađa
+              onClick={() => (samostalno || bezSata(termin) ? promijeniLokot(!otkljucan) : setPitanjeLokota(true))}
+              disabled={radi || !mozeOtkljucati}
+            >
+              {otkljucan ? "Zaključaj" : "Otključaj"}
+            </Gumb>
+          </div>
+        )}
+
         <div className="grid grid-cols-2 gap-1 rounded-2xl border border-rub bg-povrsina-2 p-1" role="group" aria-label="Način">
           {(
             [
               ["plan", "Plan"],
-              ["trening", online ? `Ostvareno${upisanih ? ` (${upisanih})` : ""}` : "Trening (upis)"],
+              ["trening", klijentUpisuje ? `Ostvareno${upisanih ? ` (${upisanih})` : ""}` : "Trening (upis)"],
             ] as const
           ).map(([k, o]) => (
             <button
@@ -322,7 +384,10 @@ export function TreningTermina({
         {trening?.nijeDosao && (
           <div className="flex flex-col gap-2 rounded-2xl border border-zinc-600 bg-zinc-700/40 p-4">
             <p className="font-semibold">
-              ✗ {imeKratko} {online ? "nije odradio ovaj trening." : "nije došao na ovaj trening."}
+              ✗{" "}
+              {samostalno
+                ? `Trening nije odrađen (${imeKratko}).`
+                : `${imeKratko} ${online ? "nije odradio ovaj trening." : "nije došao na ovaj trening."}`}
             </p>
             <p className="text-sm text-tekst-2">
               Ne ulazi u statistiku.{imaPlan ? " Plan je spremljen – na sljedećem treningu ga kopiraj s „Kopiraj plan”." : ""}
@@ -333,7 +398,7 @@ export function TreningTermina({
               disabled={radi}
               className="self-start text-sm text-tekst-2 underline"
             >
-              {online ? "Ipak je odradio" : "Ipak je došao"}
+              {samostalno ? "Ipak je odrađen" : online ? "Ipak je odradio" : "Ipak je došao"}
             </button>
           </div>
         )}
@@ -431,14 +496,22 @@ export function TreningTermina({
               </div>
             ) : trening!.zavrsen ? (
               <div className="flex flex-col gap-2">
-                <Poruka tip="uspjeh">{online ? `${imeKratko} je završio trening. 💪` : "Trening je završen. 💪"}</Poruka>
-                <button type="button" onClick={() => zavrsi(false)} className="self-center text-sm text-tekst-2 underline">
-                  Ipak nije završen
-                </button>
+                <Poruka tip="uspjeh">
+                  {samostalno
+                    ? `Trening je odrađen. Upis: ${imeKratko} 💪`
+                    : online
+                      ? `${imeKratko} je završio trening. 💪`
+                      : "Trening je završen. 💪"}
+                </Poruka>
+                {!samostalno && (
+                  <button type="button" onClick={() => zavrsi(false)} className="self-center text-sm text-tekst-2 underline">
+                    Ipak nije završen
+                  </button>
+                )}
               </div>
-            ) : online && upisanih === 0 ? (
-              <Poruka>{imeKratko} još nije upisao serije. Kad upiše, ovdje vidiš plan i ostvareno.</Poruka>
-            ) : (
+            ) : klijentUpisuje && upisanih === 0 ? (
+              <Poruka>{imeKratko} još nema upisanih serija. Kad ih upiše, ovdje vidiš plan i ostvareno.</Poruka>
+            ) : otkljucan ? null : (
               <Gumb onClick={() => zavrsi(true)} disabled={radi || upisanih === 0}>
                 {upisanih === 0 ? "Upiši serije (dodirni vježbu)" : "Završi trening"}
               </Gumb>
@@ -448,11 +521,26 @@ export function TreningTermina({
 
         {stanje?.kljuc === kljuc && !trening?.nijeDosao && !trening?.zavrsen && upisanih === 0 && (
           <Gumb varijanta="sporedni" malen onClick={() => oznaciNijeDosao(true)} disabled={radi}>
-            {online ? "✗ Nije odradio" : "✗ Nije došao"}
+            {samostalno ? "✗ Nije odrađen" : online ? "✗ Nije odradio" : "✗ Nije došao"}
           </Gumb>
         )}
       </div>
 
+      {pitanjeLokota && (
+        <PitanjeLokota
+          termin={termin}
+          ime={imeKratko}
+          onOstavi={async () => {
+            setPitanjeLokota(false);
+            await promijeniLokot(true);
+          }}
+          onMakni={async () => {
+            setPitanjeLokota(false);
+            if (!(await promijeniLokot(true))) onMakni();
+          }}
+          onOdustani={() => setPitanjeLokota(false)}
+        />
+      )}
       {skupineOtvorene && (
         <SkupineForma
           naslov={`${ime.split(" ")[0]} · ${danMjesec(datum)}`}

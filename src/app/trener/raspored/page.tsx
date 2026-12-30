@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { Lokot } from "@/components/Lokot";
 import { KopirajPlanove } from "@/components/raspored/KopirajPlanove";
 import { KopirajRaspored } from "@/components/raspored/KopirajRaspored";
 import { NoviTermin, type MjestoTermina } from "@/components/raspored/NoviTermin";
@@ -19,11 +20,14 @@ import { prevediGresku } from "@/lib/greske";
 import { imeZaDatoteku } from "@/lib/izvoz/podaci";
 import { mozeDijeliti, podijeli, preuzmi } from "@/lib/izvoz/spremi";
 import { kljucTreninga } from "@/lib/kalendar";
-import { BEZ_SATA, jeOnline, jePomaknut, opisTermina, type Termin } from "@/lib/raspored";
+import { BEZ_SATA, bezSata, jePomaknut, opisTermina, type Termin } from "@/lib/raspored";
 import { supabase } from "@/lib/supabase/client";
 import { MISICNE_SKUPINE, uSkupinu } from "@/lib/treninzi";
 
-type Oznake = Record<string, { skupine: string[]; zavrsen: boolean; nijeDosao: boolean; upisano: number }>;
+type Oznake = Record<
+  string,
+  { skupine: string[]; zavrsen: boolean; nijeDosao: boolean; upisano: number; otkljucan: boolean }
+>;
 
 /** prozor širok kao na računalu (isti prag kao Tailwind lg) */
 const RACUNALO = "(min-width: 1024px)";
@@ -50,7 +54,7 @@ function useOznake(od: string, doDana: string, verzija: number) {
     let aktivno = true;
     supabase()
       .from("treninzi")
-      .select("klijent_id, datum, skupine, zavrsen, nije_dosao, serije:odradjene_serije(count)")
+      .select("klijent_id, datum, skupine, zavrsen, nije_dosao, samostalno, serije:odradjene_serije(count)")
       .eq("iz_kalendara", true)
       .gte("datum", od)
       .lte("datum", doDana)
@@ -62,6 +66,7 @@ function useOznake(od: string, doDana: string, verzija: number) {
             skupine: Array.isArray(r.skupine) ? r.skupine.map(uSkupinu) : [],
             zavrsen: Boolean(r.zavrsen),
             nijeDosao: Boolean(r.nije_dosao),
+            otkljucan: r.samostalno === true && !r.zavrsen && !r.nije_dosao,
             // online: koliko je serija klijent već upisao (◐ dok trening nije završen)
             upisano: Number((r.serije as { count?: number }[] | null)?.[0]?.count ?? 0),
           };
@@ -107,7 +112,7 @@ function TjedniRaspored() {
   const [trening, setTrening] = useState<Termin | null>(null);
   const [radnje, setRadnje] = useState<Termin | null>(null);
   const [novi, setNovi] = useState<MjestoTermina[] | null>(null);
-  // novi online trening (dan bez sata) – dodir na prazno mjesto u traci „Online”
+  // novi online trening (dan bez sata) – dodir na prazno mjesto u traci „Sami”
   const [noviOnline, setNoviOnline] = useState<MjestoTermina[] | null>(null);
   const imaOnline = useImaOnline();
   // „+ Osoba” u postojećem terminu: novi termin s istim danom, vremenom, trajanjem i ponavljanjem
@@ -131,7 +136,16 @@ function TjedniRaspored() {
   const [povlaci, setPovlaci] = useState(false); // mobitel: termin je na prstu
   // mobitel: termin je pušten na drugog klijenta – pita se „Zajedno / Zamijeni / Odustani”
   const [pitanje, setPitanje] = useState<{ termin: Termin; drugi: Termin } | null>(null);
-  const [ponisti, setPonisti] = useState<{ opis: string; vrati: () => Promise<Rezultat[]> } | null>(null);
+  const [ponisti, setPonisti] = useState<{
+    opis: string;
+    vrati: () => Promise<Rezultat[]>;
+    /** poruka nakon „Poništi” */
+    vraceno?: string;
+    /** termin iz kojeg je klijent maknut – nudi se „Dodaj drugog” */
+    slobodno?: Termin;
+  } | null>(null);
+  // klijent je maknut iz termina (radi sam) – u oslobođeni termin ide netko drugi
+  const [uSlobodno, setUSlobodno] = useState<Termin | null>(null);
 
   useEffect(() => {
     if (!ponisti) return;
@@ -370,6 +384,35 @@ function TjedniRaspored() {
     setPonisti({ opis: upozorenja ? `${opis} ${upozorenja}` : opis, vrati });
   }
 
+  /** Klijenti u istom terminu (dan i vrijeme), uključujući i tog klijenta. */
+  const uIstomTerminu = (t: Termin) => [
+    ...new Set(
+      (raspored?.termini ?? [])
+        .filter((x) => x.datum === t.datum && x.vrijeme === t.vrijeme && !x.otkazan)
+        .map((x) => x.klijentId)
+        .concat(t.klijentId),
+    ),
+  ];
+
+  /** Klijent radi sam: trening ostaje taj dan, ali bez sata, pa je njegov termin slobodan. */
+  async function makniIzTermina(t: Termin) {
+    setTrening(null);
+    setPlutaju(!racunalo);
+    setObavijest(null);
+    setPremjesta(true);
+    const rez = await premjestiTermin(t, t.datum, BEZ_SATA);
+    setPremjesta(false);
+    osvjeziSve();
+    if (rez.greska) return setGreskaBrisanja(rez.greska);
+    const ime = (raspored?.imena[t.klijentId] ?? "Klijent").split(" ")[0];
+    setPonisti({
+      opis: `${ime} radi samostalno. ${uIstomTerminu(t).length > 1 ? "Ostali su i dalje u terminu" : "Slobodan je termin"} u ${t.vrijeme}.`,
+      vrati: async () => [await vratiTermin(t, t.datum)],
+      vraceno: `${ime} je opet u terminu u ${t.vrijeme}. Trening je i dalje otključan.`,
+      slobodno: t,
+    });
+  }
+
   async function ponistiPremjestanje() {
     if (!ponisti) return;
     const p = ponisti;
@@ -381,7 +424,7 @@ function TjedniRaspored() {
     osvjeziSve();
     const greska = rez.find((r) => r.greska)?.greska;
     if (greska) setGreskaBrisanja(`Poništavanje nije uspjelo: ${greska}`);
-    else setObavijest("Vraćeno kako je bilo.");
+    else setObavijest(p.vraceno ?? "Vraćeno kako je bilo.");
   }
 
   function gotovo(poruka: string) {
@@ -413,8 +456,8 @@ function TjedniRaspored() {
       const zaKoga = klijentFiltar ? (raspored.imena[klijentFiltar] ?? "Klijent") : undefined;
       const blob = await napraviPdfRasporeda({
         pon,
-        // PDF je raspored termina u teretani – online treninzi (bez sata) ne idu u njega
-        termini: raspored.termini.filter((t) => !jeOnline(t) && (!klijentFiltar || t.klijentId === klijentFiltar)),
+        // PDF je raspored termina u teretani – treninzi bez sata (online i samostalni) ne idu u njega
+        termini: raspored.termini.filter((t) => !bezSata(t) && (!klijentFiltar || t.klijentId === klijentFiltar)),
         imena: raspored.imena,
         boje: raspored.boje,
         zaKoga,
@@ -544,7 +587,7 @@ function TjedniRaspored() {
       disabled={
         pdfRadi ||
         !raspored ||
-        !raspored.termini.some((t) => !t.otkazan && !jeOnline(t) && (!klijentFiltar || t.klijentId === klijentFiltar))
+        !raspored.termini.some((t) => !t.otkazan && !bezSata(t) && (!klijentFiltar || t.klijentId === klijentFiltar))
       }
     >
       {pdfRadi ? "…" : "⤓ PDF"}
@@ -575,9 +618,22 @@ function TjedniRaspored() {
       {ponisti && (
         <div className="flex items-center justify-between gap-3 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-sm text-emerald-100">
           <span>{ponisti.opis}</span>
-          <Gumb varijanta="sporedni" malen onClick={ponistiPremjestanje} disabled={premjesta}>
-            Poništi
-          </Gumb>
+          <span className="flex shrink-0 flex-col gap-2">
+            {ponisti.slobodno && (
+              <Gumb
+                malen
+                onClick={() => {
+                  setUSlobodno(ponisti.slobodno!);
+                  setPonisti(null);
+                }}
+              >
+                + Dodaj drugog
+              </Gumb>
+            )}
+            <Gumb varijanta="sporedni" malen onClick={ponistiPremjestanje} disabled={premjesta}>
+              Poništi
+            </Gumb>
+          </span>
         </div>
       )}
       {pdf?.pon === pon && (
@@ -598,8 +654,9 @@ function TjedniRaspored() {
     </>
   );
 
-  // puni zaslon: sati se rastegnu da cijeli dan stane u slobodni prostor (bez reda s danima; mobitel i bez trake „Online”)
-  const slobodno = visinaPodrucja - (racunalo || !imaOnline ? 56 : 100);
+  // puni zaslon: sati se rastegnu da cijeli dan stane u slobodni prostor (bez reda s danima; mobitel i bez trake „Sami”)
+  const imaTraku = imaOnline || Boolean(raspored?.termini.some(bezSata));
+  const slobodno = visinaPodrucja - (racunalo || !imaTraku ? 56 : 100);
   const visinaMreze =
     puni && visinaPodrucja > 0
       ? racunalo || !sirokZaslon
@@ -677,6 +734,7 @@ function TjedniRaspored() {
           key={trening.kljuc}
           termin={trening}
           ime={raspored.imena[trening.klijentId] ?? "Klijent"}
+          lokot={raspored.sLokotom.has(trening.klijentId)}
           onPromjena={() => setVerzijaOznaka((v) => v + 1)}
           onTermin={() => {
             setRadnje(trening);
@@ -686,6 +744,7 @@ function TjedniRaspored() {
             setUIstiTermin(trening);
             setTrening(null);
           }}
+          onMakni={() => void makniIzTermina(trening)}
           onZatvori={() => setTrening(null)}
         />
       )}
@@ -711,12 +770,21 @@ function TjedniRaspored() {
           termini={[{ datum: uIstiTermin.datum, vrijeme: uIstiTermin.vrijeme }]}
           trajanje={uIstiTermin.trajanje}
           stalni={Boolean(uIstiTermin.pravilo) && !jePomaknut(uIstiTermin)}
-          iskljuci={(raspored?.termini ?? [uIstiTermin])
-            .filter((t) => t.datum === uIstiTermin.datum && t.vrijeme === uIstiTermin.vrijeme && !t.otkazan)
-            .map((t) => t.klijentId)
-            .concat(uIstiTermin.klijentId)}
+          iskljuci={uIstomTerminu(uIstiTermin)}
           onGotovo={gotovo}
           onZatvori={() => setUIstiTermin(null)}
+        />
+      )}
+      {uSlobodno && (
+        <NoviTermin
+          termini={[{ datum: uSlobodno.datum, vrijeme: uSlobodno.vrijeme }]}
+          trajanje={uSlobodno.trajanje}
+          iskljuci={uIstomTerminu(uSlobodno)}
+          onGotovo={(poruka) => {
+            setUSlobodno(null);
+            gotovo(poruka);
+          }}
+          onZatvori={() => setUSlobodno(null)}
         />
       )}
       {radnje && raspored && (
@@ -933,8 +1001,14 @@ function TjedniRaspored() {
             <Legenda boja="border border-zinc-600 bg-zinc-700/60">otkazan</Legenda>
             <span>✓ odrađen</span>
             <span>✗ nije došao</span>
-            {(imaOnline || raspored.termini.some(jeOnline)) && (
-              <span>Online: trening bez sata, serije upisuje klijent (◐ upisuje, ✓ završio). Dodirni + u traci za novi.</span>
+            <span className="inline-flex items-center gap-1">
+              <Lokot otvoren className="h-3.5 w-3.5" /> otključan trening (◐ klijent upisuje)
+            </span>
+            {imaTraku && (
+              <span>
+                Sami: treninzi bez sata, serije upisuje klijent (◐ upisuje, ✓ odrađen).
+                {imaOnline ? " Dodirni + u traci za novi online trening." : ""}
+              </span>
             )}
             {!racunalo && (
               <span>

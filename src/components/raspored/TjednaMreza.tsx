@@ -3,8 +3,9 @@
 import { useRef, useState, type DragEvent } from "react";
 import { danMjesec, dodajDane, vrijemeZagreb } from "@/lib/datum";
 import { bojaKlijenta } from "@/lib/boje";
+import { Lokot } from "@/components/Lokot";
 import { kljucTreninga, kratkeSkupine } from "@/lib/kalendar";
-import { jeOnline, jePomaknut, type Termin } from "@/lib/raspored";
+import { bezSata, jePomaknut, maknutIzSatnice, type Termin } from "@/lib/raspored";
 import { DANI_KRATKO } from "@/lib/treninzi";
 import { usePovlacenjePrstom } from "./usePovlacenjePrstom";
 
@@ -83,7 +84,7 @@ export function TjednaMreza({
   termini: Termin[];
   imena: Record<string, string>;
   /** trening iz kalendara po terminu (ključ klijent|datum): skupine, je li završen i koliko je serija upisano */
-  oznake?: Record<string, { skupine: string[]; zavrsen: boolean; nijeDosao?: boolean; upisano?: number }>;
+  oznake?: Record<string, { skupine: string[]; zavrsen: boolean; nijeDosao?: boolean; upisano?: number; otkljucan?: boolean }>;
   /** filter: termini koji ne odgovaraju prikazuju se posivljeno */
   istaknut?: (t: Termin) => boolean;
   /** redni broj boje po klijentu */
@@ -110,9 +111,9 @@ export function TjednaMreza({
   onPraznoOnline?: (datum: string) => void;
 }) {
   const dani = Array.from({ length: 7 }, (_, i) => dodajDane(pon, i));
-  // online treninzi (bez sata) idu u traku iznad sati, ostali u mrežu
-  const online = sviTermini.filter(jeOnline);
-  const termini = sviTermini.filter((t) => !jeOnline(t));
+  // treninzi bez sata (online i klijenti koji taj trening rade sami) idu u traku iznad sati, ostali u mrežu
+  const online = sviTermini.filter(bezSata);
+  const termini = sviTermini.filter((t) => !bezSata(t));
   const prviSat = Math.min(PRVI_SAT, ...termini.map((t) => Math.floor(minute(t.vrijeme) / 60)));
   const zadnjiSat = Math.max(ZADNJI_SAT, ...termini.map((t) => Math.ceil((minute(t.vrijeme) + t.trajanje) / 60)));
   const sati = Array.from({ length: zadnjiSat - prviSat }, (_, i) => prviSat + i);
@@ -257,14 +258,14 @@ export function TjednaMreza({
         ))}
       </div>
 
-      {/* online treninzi: dani bez sata (klijent trenira sam i sam upisuje serije) */}
+      {/* bez sata: online treninzi i treninzi maknuti iz satnice (klijent trenira sam i sam upisuje serije) */}
       {(online.length > 0 || onPraznoOnline) && (
         <div className={`grid ${stupciMreze} gap-px pb-1`}>
           <span
             className={`flex items-center justify-center font-semibold tracking-wide text-sky-300 uppercase ${siroko ? "text-[10px]" : "text-[8px]"}`}
             style={{ writingMode: "vertical-rl", transform: "rotate(180deg)" }}
           >
-            Online
+            Sami
           </span>
           {dani.map((d) => (
             <div
@@ -287,7 +288,7 @@ export function TjednaMreza({
                         else onTermin(t);
                       }}
                       aria-pressed={onOdaberiTermin ? odabran : undefined}
-                      title={`${puno} · online trening${t.pravilo ? "" : " · samo jednom"}${
+                      title={`${puno} · ${maknutIzSatnice(t) ? "samostalni trening" : "online trening"}${t.pravilo ? "" : " · samo jednom"}${
                         oznaka?.zavrsen
                           ? " · odrađen"
                           : oznaka?.upisano
@@ -302,8 +303,11 @@ export function TjednaMreza({
                       style={stilTermina(t)}
                     >
                       <span className={`block truncate font-semibold ${siroko ? "text-sm" : "text-[11px]"}`}>
-                        {oznaka?.zavrsen ? "✓ " : oznaka?.upisano ? "◐ " : oznaka?.nijeDosao ? "✗ " : ""}
-                        {jePomaknut(t) ? "↻ " : ""}
+                        {oznaka?.zavrsen ? "✓ " : oznaka?.nijeDosao ? "✗ " : oznaka?.upisano ? "◐ " : ""}
+                        {oznaka?.otkljucan && !oznaka.upisano && (
+                          <Lokot otvoren className="mr-0.5 inline h-3 w-3 align-[-1px]" />
+                        )}
+                        {jePomaknut(t) && !maknutIzSatnice(t) ? "↻ " : ""}
                         {siroko ? puno : puno.split(" ")[0]}
                       </span>
                       {oznaka?.skupine.length ? (
@@ -477,8 +481,9 @@ export function TjednaMreza({
                     </span>
                   )}
                   <span className={`block truncate font-semibold ${siroko ? "text-sm" : "text-[11px]"}`}>
-                    {oznaka?.zavrsen ? "✓ " : oznaka?.nijeDosao ? "✗ " : ""}
+                    {oznaka?.zavrsen ? "✓ " : oznaka?.nijeDosao ? "✗ " : oznaka?.otkljucan && oznaka.upisano ? "◐ " : ""}
                     {jePomaknut(t) ? "↻ " : ""}
+                    {oznaka?.otkljucan && !oznaka.upisano && <Lokot otvoren className="mr-0.5 inline h-3 w-3 align-[-1px]" />}
                     {ime}
                   </span>
                   {siroko ? (

@@ -1,7 +1,8 @@
 "use client";
 
+import { Lokot } from "@/components/Lokot";
 import { danasZagreb, opisDana } from "@/lib/datum";
-import { jeOnline, jePomaknut, type Termin } from "@/lib/raspored";
+import { jeOnline, jePomaknut, maknutIzSatnice, type Termin } from "@/lib/raspored";
 
 /** Termini grupirani po danima. Ako je `onOdabir` zadan, termin se može dodirnuti (trener). */
 export function PopisTermina({
@@ -10,12 +11,15 @@ export function PopisTermina({
   prikaziIme,
   onOdabir,
   prazno = "Nema termina.",
+  samostalni,
 }: {
   termini: Termin[];
   imena?: Record<string, string>;
   prikaziIme: boolean;
   onOdabir?: (t: Termin) => void;
   prazno?: string;
+  /** klijent: datumi treninga koje mu je trener otključao (radi ih sam) → je li već odrađen */
+  samostalni?: Map<string, boolean>;
 }) {
   const danas = danasZagreb();
   if (termini.length === 0) return <p className="text-sm text-tekst-2">{prazno}</p>;
@@ -32,20 +36,37 @@ export function PopisTermina({
           {termini
             .filter((t) => t.datum === d)
             .map((t) => {
+              const maknut = maknutIzSatnice(t);
+              const mojUpis = !t.otkazan && Boolean(samostalni?.has(t.datum));
+              const pomaknut = jePomaknut(t) && !maknut && !mojUpis;
               const sadrzaj = (
                 <>
                   <span
                     className={`w-14 shrink-0 font-bold tabular-nums ${jeOnline(t) ? "text-sm text-sky-300" : "text-lg"} ${t.otkazan ? "text-tekst-2 line-through" : ""}`}
                   >
-                    {jeOnline(t) ? "Online" : t.vrijeme}
+                    {mojUpis || maknut ? (
+                      <Lokot otvoren={mojUpis && !samostalni!.get(t.datum)} className="h-6 w-6 text-vatra" />
+                    ) : jeOnline(t) ? (
+                      "Online"
+                    ) : (
+                      t.vrijeme
+                    )}
                   </span>
                   <span className="min-w-0 flex-1">
                     <span className={`block truncate font-semibold ${t.otkazan ? "text-tekst-2 line-through" : ""}`}>
-                      {prikaziIme ? (imena?.[t.klijentId] ?? "Klijent") : "Trening s trenerom"}
+                      {prikaziIme ? (imena?.[t.klijentId] ?? "Klijent") : mojUpis ? "Radiš samostalno" : maknut ? "Samostalni trening" : "Trening s trenerom"}
                     </span>
                     <span className="block truncate text-xs text-tekst-2">
-                      {jeOnline(t) ? "online trening" : `${t.trajanje} min`}
-                      {t.otkazan ? " · otkazano" : jePomaknut(t) ? " · pomaknuto" : ""}
+                      {mojUpis
+                        ? samostalni!.get(t.datum)
+                          ? "odrađen"
+                          : "upisuješ ti"
+                        : maknut
+                          ? "bez sata"
+                          : jeOnline(t)
+                            ? "online trening"
+                            : `${t.trajanje} min`}
+                      {t.otkazan ? " · otkazano" : pomaknut ? " · pomaknuto" : ""}
                       {!t.pravilo ? " · dodatni" : ""}
                       {t.napomena ? ` · ${t.napomena}` : ""}
                     </span>
@@ -54,7 +75,7 @@ export function PopisTermina({
                     <span className="shrink-0 rounded-lg bg-red-500/15 px-2 py-0.5 text-xs font-semibold text-red-300">
                       otkazano
                     </span>
-                  ) : jePomaknut(t) ? (
+                  ) : pomaknut ? (
                     <span className="shrink-0 rounded-lg bg-amber-400/15 px-2 py-0.5 text-xs font-semibold text-amber-200">
                       pomaknuto
                     </span>

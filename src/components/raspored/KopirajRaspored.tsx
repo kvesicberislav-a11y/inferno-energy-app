@@ -10,6 +10,8 @@ import { supabase } from "@/lib/supabase/client";
 import { DANI_KRATKO } from "@/lib/treninzi";
 import { useRaspored } from "./useRaspored";
 
+/** klijent koji je tada trening radio sam (maknut iz satnice) kopira se u svoj uobičajeni sat */
+const satZaKopiju = (t: Termin) => t.vrijemePrije ?? t.vrijeme;
 const kljucMjesta = (klijentId: string, datum: string, vrijeme: string) => `${klijentId}|${datum}|${vrijeme}`;
 
 /**
@@ -53,7 +55,7 @@ export function KopirajRaspored({
     };
   }, []);
 
-  const vec = new Set(postojeci.map((t) => kljucMjesta(t.klijentId, t.datum, t.vrijeme)));
+  const vec = new Set(postojeci.map((t) => kljucMjesta(t.klijentId, t.datum, satZaKopiju(t))));
   const novi =
     izvor && aktivni
       ? [
@@ -61,10 +63,10 @@ export function KopirajRaspored({
             izvor.termini
               .filter((t) => !t.otkazan && aktivni.has(t.klijentId))
               .map((t) => ({ ...t, datum: dodajDane(t.datum, 7 * unazad) }))
-              .filter((t) => !vec.has(kljucMjesta(t.klijentId, t.datum, t.vrijeme)))
-              .map((t) => [kljucMjesta(t.klijentId, t.datum, t.vrijeme), t] as const),
+              .filter((t) => !vec.has(kljucMjesta(t.klijentId, t.datum, satZaKopiju(t))))
+              .map((t) => [kljucMjesta(t.klijentId, t.datum, satZaKopiju(t)), t] as const),
           ).values(),
-        ].sort((a, b) => (a.datum + a.vrijeme).localeCompare(b.datum + b.vrijeme))
+        ].sort((a, b) => (a.datum + satZaKopiju(a)).localeCompare(b.datum + satZaKopiju(b)))
       : null;
   const klijenata = new Set((novi ?? []).map((t) => t.klijentId)).size;
 
@@ -74,7 +76,7 @@ export function KopirajRaspored({
     setRadi(true);
     const { error } = await supabase()
       .from("termini_dodatni")
-      .insert(novi.map((t) => ({ klijent_id: t.klijentId, datum: t.datum, vrijeme: t.vrijeme, trajanje_min: t.trajanje })));
+      .insert(novi.map((t) => ({ klijent_id: t.klijentId, datum: t.datum, vrijeme: satZaKopiju(t), trajanje_min: t.trajanje })));
     setRadi(false);
     if (error) return setGreska(prevediGresku(error.message));
     onGotovo(
@@ -127,7 +129,7 @@ export function KopirajRaspored({
                     <span className="font-semibold">{DANI_KRATKO[i]}</span>{" "}
                     <span className="text-tekst-2">
                       {dana
-                        .map((t) => `${(izvor.imena[t.klijentId] ?? "Klijent").split(" ")[0]} ${jeOnline(t) ? "online" : t.vrijeme}`)
+                        .map((t) => `${(izvor.imena[t.klijentId] ?? "Klijent").split(" ")[0]} ${jeOnline(t) ? "online" : satZaKopiju(t)}`)
                         .join(", ")}
                     </span>
                   </p>

@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Kartica } from "@/components/ui";
 import { danMjesec, danasZagreb, dodajDane, vrijemeZagreb } from "@/lib/datum";
+import { bezSata } from "@/lib/raspored";
+import { supabase } from "@/lib/supabase/client";
 import { DANI, danUTjednu } from "@/lib/treninzi";
 import { PopisTermina } from "./PopisTermina";
 import { useRaspored } from "./useRaspored";
@@ -12,6 +14,26 @@ export function MojiTermini({ klijentId }: { klijentId: string }) {
   const danas = danasZagreb();
   const { raspored } = useRaspored(klijentId, danas, dodajDane(danas, 13));
   const [svi, setSvi] = useState(false);
+  // treninzi koje je trener otključao (klijent ih radi sam) → je li već odrađen
+  const [samostalni, setSamostalni] = useState<Map<string, boolean>>(new Map());
+
+  useEffect(() => {
+    let aktivno = true;
+    supabase()
+      .from("treninzi")
+      .select("datum, zavrsen")
+      .eq("klijent_id", klijentId)
+      .eq("iz_kalendara", true)
+      .eq("samostalno", true)
+      .eq("nije_dosao", false)
+      .gte("datum", danas)
+      .then(({ data }) => {
+        if (aktivno) setSamostalni(new Map((data ?? []).map((r) => [String(r.datum), Boolean(r.zavrsen)])));
+      });
+    return () => {
+      aktivno = false;
+    };
+  }, [klijentId, danas]);
 
   if (!raspored || (raspored.pravila.length === 0 && raspored.termini.length === 0)) return null;
 
@@ -23,7 +45,7 @@ export function MojiTermini({ klijentId }: { klijentId: string }) {
     const [th, tm] = t.vrijeme.split(":").map(Number);
     return th * 60 + tm + t.trajanje <= sadaMin;
   };
-  const sljedeci = raspored.termini.find((t) => !t.otkazan && !zavrsio(t)) ?? null;
+  const sljedeci = raspored.termini.find((t) => !t.otkazan && !bezSata(t) && !samostalni.has(t.datum) && !zavrsio(t)) ?? null;
   const prikazani = svi ? raspored.termini : raspored.termini.slice(0, 4);
   const stalni = [...raspored.pravila]
     .sort((a, b) => a.dan_u_tjednu - b.dan_u_tjednu)
@@ -49,7 +71,7 @@ export function MojiTermini({ klijentId }: { klijentId: string }) {
           </p>
         </div>
       )}
-      <PopisTermina termini={prikazani} prikaziIme={false} prazno="Nema termina u sljedeća 2 tjedna." />
+      <PopisTermina termini={prikazani} prikaziIme={false} samostalni={samostalni} prazno="Nema termina u sljedeća 2 tjedna." />
       {raspored.termini.length > 4 && (
         <button type="button" onClick={() => setSvi((s) => !s)} className="self-start text-sm text-tekst-2 underline">
           {svi ? "Prikaži manje" : `Prikaži sve (${raspored.termini.length})`}

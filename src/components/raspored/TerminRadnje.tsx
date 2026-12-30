@@ -5,7 +5,7 @@ import { Ploca } from "@/components/Ploca";
 import { Gumb, Poruka } from "@/components/ui";
 import { danMjesec, danasZagreb, dodajDane } from "@/lib/datum";
 import { prevediGresku } from "@/lib/greske";
-import { jeOnline, opisPravila, opisTermina, type Termin } from "@/lib/raspored";
+import { jeOnline, maknutIzSatnice, opisPravila, opisTermina, type Termin } from "@/lib/raspored";
 import { supabase } from "@/lib/supabase/client";
 import { obavijestiKlijenta, ocistiPlanoveBezTermina } from "./useRaspored";
 
@@ -26,11 +26,12 @@ export function TerminRadnje({
 }) {
   const [pomicanje, setPomicanje] = useState(false);
   const [noviDatum, setNoviDatum] = useState(termin.datum);
-  const [novoVrijeme, setNovoVrijeme] = useState(termin.vrijeme);
+  const [novoVrijeme, setNovoVrijeme] = useState(termin.vrijemePrije ?? termin.vrijeme);
   const [greska, setGreska] = useState<string | null>(null);
   const [radi, setRadi] = useState(false);
   const sb = supabase();
   const online = jeOnline(termin);
+  const maknut = maknutIzSatnice(termin); // klijent uživo koji ovaj trening radi sam
   const izvorni = { datum: termin.izvorniDatum ?? termin.datum, vrijeme: termin.pravilo?.vrijeme ?? termin.vrijeme };
 
   async function izvrsi(
@@ -110,7 +111,7 @@ export function TerminRadnje({
       );
     }
     return izvrsi(
-      () => sb.from("termini_dodatni").update({ datum: noviDatum, vrijeme: novoVrijeme }).eq("id", termin.dodatni!.id),
+      () => sb.from("termini_dodatni").update({ datum: noviDatum, vrijeme: novoVrijeme, vrijeme_prije: null }).eq("id", termin.dodatni!.id),
       `Termin ${opisTermina(termin)} pomaknut je na ${opisTermina(novo)}.`,
       premjestiTrening,
     );
@@ -189,8 +190,10 @@ export function TerminRadnje({
           <p className="text-sm text-tekst-2">
             {online
               ? `Online trening · ${termin.pravilo ? "svaki tjedan" : "samo jednom"}`
-              : `${termin.trajanje} min · ${termin.pravilo ? "stalni termin" : "dodatni termin"}`}
-            {termin.otkazan ? " · otkazan" : termin.iznimka ? ` · pomaknut (bio ${opisTermina(izvorni)})` : ""}
+              : maknut
+                ? `Bez sata (bio u ${termin.vrijemePrije})`
+                : `${termin.trajanje} min · ${termin.pravilo ? "stalni termin" : "dodatni termin"}`}
+            {termin.otkazan ? " · otkazan" : maknut ? "" : termin.iznimka ? ` · pomaknut (bio ${opisTermina(izvorni)})` : ""}
           </p>
           {termin.napomena && <p className="mt-1 text-sm text-amber-200">{termin.napomena}</p>}
         </div>
@@ -232,10 +235,10 @@ export function TerminRadnje({
           <div className="flex flex-col gap-3">
             {!termin.otkazan && (
               <Gumb varijanta="sporedni" onClick={() => setPomicanje(true)} disabled={radi}>
-                {online ? "Pomakni na drugi dan" : "Pomakni termin"}
+                {online ? "Pomakni na drugi dan" : maknut ? "Vrati u satnicu" : "Pomakni termin"}
               </Gumb>
             )}
-            {termin.iznimka && (
+            {termin.iznimka && !maknut && (
               <Gumb varijanta="sporedni" onClick={vrati} disabled={radi}>
                 {termin.otkazan ? "Vrati termin (ipak se održava)" : online ? "Vrati na uobičajeni dan" : "Vrati na uobičajeno vrijeme"}
               </Gumb>

@@ -38,6 +38,8 @@ export type Dodatni = {
   vrijeme: string;
   trajanje_min: number;
   napomena: string;
+  /** klijent je maknut iz satnice (radi sam): u koliko je sati bio */
+  vrijeme_prije: string | null;
 };
 
 export type Termin = {
@@ -53,6 +55,8 @@ export type Termin = {
   izvorniDatum: string | null;
   iznimka: Iznimka | null;
   dodatni: Dodatni | null;
+  /** klijent uživo maknut iz satnice (trening radi sam, termin je bez sata): njegov uobičajeni sat */
+  vrijemePrije: string | null;
 };
 
 type Red = Record<string, unknown>;
@@ -95,6 +99,7 @@ export function uDodatni(r: Red): Dodatni {
     vrijeme: hhmm(r.vrijeme),
     trajanje_min: Number(r.trajanje_min ?? 60),
     napomena: String(r.napomena ?? ""),
+    vrijeme_prije: r.vrijeme_prije ? hhmm(r.vrijeme_prije) : null,
   };
 }
 
@@ -137,6 +142,7 @@ export function razvijTermine(
         izvorniDatum: d,
         iznimka: iz,
         dodatni: null,
+        vrijemePrije: vrijeme === BEZ_SATA && p.vrijeme !== BEZ_SATA ? p.vrijeme : null,
       });
     }
   }
@@ -155,6 +161,7 @@ export function razvijTermine(
       izvorniDatum: null,
       iznimka: null,
       dodatni: x,
+      vrijemePrije: x.vrijeme === BEZ_SATA ? x.vrijeme_prije : null,
     });
   }
 
@@ -162,14 +169,20 @@ export function razvijTermine(
 }
 
 /**
- * Online trening: dan treninga bez sata (online klijent trenira sam i sam upisuje serije).
- * U bazi je to običan termin s vremenom 00:00 – u kalendaru ide u traku „Online” iznad sati.
+ * Termin bez sata: u bazi običan termin s vremenom 00:00, u kalendaru je u traci „Sami” iznad sati.
+ * To je online trening, ili trening klijenta uživo kojeg je trener maknuo iz satnice (vrijemePrije).
  */
 export const BEZ_SATA = "00:00";
-export const jeOnline = (t: { vrijeme: string }) => t.vrijeme === BEZ_SATA;
+type Sat = { vrijeme: string; vrijemePrije?: string | null };
+export const bezSata = (t: Sat) => t.vrijeme === BEZ_SATA;
+/** klijent uživo koji je maknut iz satnice jer ovaj trening radi sam */
+export const maknutIzSatnice = (t: Sat) => bezSata(t) && Boolean(t.vrijemePrije);
+/** online trening (online klijent uvijek trenira sam i sam upisuje serije) */
+export const jeOnline = (t: Sat) => bezSata(t) && !t.vrijemePrije;
 
-/** "Ponedjeljak, 27. 10. u 18:00" (online: "Ponedjeljak, 27. 10. – online trening") */
-export function opisTermina(t: Pick<Termin, "datum" | "vrijeme">) {
+/** "Ponedjeljak, 27. 10. u 18:00" (bez sata: "Ponedjeljak, 27. 10. – online trening" / "– samostalni trening") */
+export function opisTermina(t: Pick<Termin, "datum"> & Sat) {
+  if (maknutIzSatnice(t)) return `${opisDana(t.datum)} – samostalni trening`;
   return jeOnline(t) ? `${opisDana(t.datum)} – online trening` : `${opisDana(t.datum)} u ${t.vrijeme}`;
 }
 

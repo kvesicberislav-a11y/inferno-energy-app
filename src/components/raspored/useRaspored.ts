@@ -25,10 +25,17 @@ export type Raspored = {
   imena: Record<string, string>;
   /** redni broj boje klijenta u kalendaru (profili.boja) */
   boje: Record<string, number | null>;
+  /** klijenti uživo koji imaju račun: samo njima trener može otključati trening */
+  sLokotom: Set<string>;
   greska: string | null;
 };
 
 type Red = Record<string, unknown>;
+
+function imaLokot(r: Red): boolean {
+  const k = (Array.isArray(r.klijent) ? r.klijent[0] : r.klijent) as { nacin?: string; registriran?: boolean } | null;
+  return k?.nacin !== "online" && k?.registriran !== false;
+}
 
 function bojaIzReda(r: Red): number | null {
   const k = (Array.isArray(r.klijent) ? r.klijent[0] : r.klijent) as { boja?: number | null } | null;
@@ -49,10 +56,10 @@ export function useRaspored(klijentId: string | null, od: string, doDana: string
   useEffect(() => {
     let aktivno = true;
     const sb = supabase();
-    let pq = sb.from("termini_pravila").select("*, klijent:profili(ime, email, boja), iznimke:termini_iznimke(*)");
+    let pq = sb.from("termini_pravila").select("*, klijent:profili(ime, email, boja, nacin, registriran), iznimke:termini_iznimke(*)");
     let dq = sb
       .from("termini_dodatni")
-      .select("*, klijent:profili(ime, email, boja)")
+      .select("*, klijent:profili(ime, email, boja, nacin, registriran)")
       .gte("datum", od)
       .lte("datum", doDana);
     if (klijentId) {
@@ -63,15 +70,18 @@ export function useRaspored(klijentId: string | null, od: string, doDana: string
       if (!aktivno) return;
       const imena: Record<string, string> = {};
       const boje: Record<string, number | null> = {};
+      const sLokotom = new Set<string>();
       const pravila = (p.data ?? []).map((r: Red) => {
         imena[String(r.klijent_id)] = imeKlijenta(r);
         boje[String(r.klijent_id)] = bojaIzReda(r);
+        if (imaLokot(r)) sLokotom.add(String(r.klijent_id));
         return uPravilo(r);
       });
       const iznimke = (p.data ?? []).flatMap((r: Red) => ((r.iznimke as Red[] | null) ?? []).map(uIznimku));
       const dodatni = (d.data ?? []).map((r: Red) => {
         imena[String(r.klijent_id)] = imeKlijenta(r);
         boje[String(r.klijent_id)] = bojaIzReda(r);
+        if (imaLokot(r)) sLokotom.add(String(r.klijent_id));
         return uDodatni(r);
       });
       const greska = p.error || d.error;
@@ -84,6 +94,7 @@ export function useRaspored(klijentId: string | null, od: string, doDana: string
         termini: razvijTermine(pravila, iznimke, dodatni, od, doDana),
         imena,
         boje,
+        sLokotom,
         greska: greska ? prevediGresku(greska.message) : null,
       });
     });
